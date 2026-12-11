@@ -1,0 +1,9 @@
+# Local / single-host run. On Easypanel, create an "App" service from ./backend
+# instead and put it in the same project as WAHA so it can reach http://waha:3000.
+services:
+  fixer:
+    build: ./backend
+    env_file: ./backend/.env
+    ports:
+      - "8000:8000"
+    restart: unless-stopped

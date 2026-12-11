@@ -1,0 +1,771 @@
+# Jugaad Fixer curated repair PLAYBOOKS.
+#
+# This is NOT the list of things the agent can handle - it handles any broken
+# object via the generic triage engine (agent/triage.py). Playbooks are an
+# optional fast path for very common faults: they pin the repair depth and give
+# safety-reviewed steps instead of LLM-generated ones. Add more freely.
+#
+# Tier = repair depth (same scale as triage.ACCESS):
+#   0  no tools, nothing opened (reset, clean, reseat, settings)
+#   1  basic tools, only external/user-replaceable parts (jar coupler, fuse plug, blade)
+#   2  opening the casing of an UNPLUGGED device with no stored-energy parts
+#   3  mains-voltage internals, soldering, or capacitors that can hold charge
+#   4  specialist only: sealed gas/refrigerant systems, HV, rewinding, board-level
+#
+# `tolerated_hazards`: hazards that this fault itself explains, so they do not
+# force an expert verdict (e.g. a jammed motor that briefly smelled hot).
+# `steps`: curated, safety-reviewed steps. These are used as-is (or translated)
+# instead of letting the LLM invent a procedure.
+
+devices:
+  mixer_grinder:
+    label: Mixer grinder
+    aliases: [mixer, grinder, mixie, mixer grinder, blender, juicer mixer]
+    mains: true
+    lifespan_years: 8
+    faults:
+      overload_tripped:
+        label: Overload protector tripped
+        symptoms: [suddenly stopped, no power after heavy grinding, motor hot]
+        tier: 0
+        tolerated_hazards: [burning_smell]
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: []
+        steps:
+          - Switch off and unplug the mixer. Let the motor cool for 15-20 minutes.
+          - Turn the mixer upside down. Find the small red/black button on the base (overload protector).
+          - Press the button firmly until it clicks.
+          - Remove extra load from the jar (fill at most half for dry grinding).
+          - Plug in and run on speed 1 for a few seconds. If it trips again quickly, stop and reply here.
+      jar_coupler_worn:
+        label: Worn jar coupler / drive socket
+        symptoms: [motor runs but blade does not spin, grinding noise, rubber smell, jar wobbles]
+        tier: 1
+        part_search: mixer grinder coupler
+        est_cost_inr: [40, 200]
+        tools: [screwdriver, pliers]
+        steps:
+          - Unplug the mixer and remove the jar.
+          - Look at the toothed coupler on top of the motor. Rounded or melted teeth mean it is worn.
+          - Hold the motor shaft still with pliers from below (or a flat screwdriver in the shaft slot).
+          - Turn the coupler clockwise to unscrew it (most couplers use a reverse thread).
+          - Screw on the new coupler anti-clockwise and tighten by hand.
+          - Check the jar's bottom coupler too; replace if its teeth are also worn.
+      jar_blade_jammed:
+        label: Jar blade assembly jammed or leaking
+        symptoms: [blade stiff, leaks from bottom, noise from jar only]
+        tier: 1
+        part_search: mixer jar blade assembly
+        est_cost_inr: [150, 600]
+        tools: [jar spanner]
+        steps:
+          - Unplug and remove the jar. Empty and wash it.
+          - Try turning the blade by hand (carefully, with a cloth). Stiff means bearing/bush is jammed.
+          - Soak the jar base in warm water for 20 minutes, then try again.
+          - If still stiff or leaking, unscrew the blade assembly with the jar spanner (clockwise) and replace it.
+      carbon_brush_worn:
+        label: Worn carbon brushes
+        symptoms: [sparks inside vents, motor runs intermittently, weak power, grinding stops and starts]
+        tier: 2
+        tolerated_hazards: [sparks]
+        part_search: mixer grinder carbon brush
+        est_cost_inr: [60, 200]
+        tools: [screwdriver]
+      motor_winding_burnt:
+        label: Burnt motor winding
+        symptoms: [strong burning smell, humming no rotation, smoke]
+        tier: 4
+        part_search: null
+        est_cost_inr: [500, 1500]
+        tools: []
+      speed_switch_faulty:
+        label: Faulty speed switch
+        symptoms: [works only on some speeds, knob loose, no power on one speed]
+        tier: 3
+        part_search: mixer grinder rotary switch
+        est_cost_inr: [80, 250]
+        tools: [screwdriver]
+
+  ceiling_fan:
+    label: Ceiling fan
+    aliases: [fan, ceiling fan, pankha]
+    mains: true
+    lifespan_years: 12
+    faults:
+      capacitor_weak:
+        label: Weak / failed fan capacitor
+        symptoms: [fan slow, hums but does not start, starts if pushed by hand]
+        tier: 3
+        part_search: ceiling fan capacitor 2.5 mfd
+        est_cost_inr: [40, 150]
+        tools: [screwdriver, ladder]
+      regulator_faulty:
+        label: Faulty regulator
+        symptoms: [speed does not change, fan works only at full speed, regulator hot]
+        tier: 3
+        part_search: fan regulator
+        est_cost_inr: [100, 400]
+        tools: [screwdriver]
+      wobble_noise:
+        label: Wobble / noise from loose blades or canopy
+        symptoms: [wobbling, clicking, rattling]
+        tier: 1
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [screwdriver, ladder]
+        steps:
+          - Switch off the fan at the switch AND the MCB for that room. Wait for blades to stop.
+          - Use a stable ladder with someone holding it.
+          - Tighten the screws holding each blade to the motor.
+          - Slide the top canopy cover down and check the hook/downrod bolt and split pin are tight.
+          - Wipe dust off blades - uneven dust causes wobble.
+          - Switch on at low speed and watch for wobble.
+      bearing_worn:
+        label: Worn motor bearings
+        symptoms: [grinding noise, fan slows over time, hot motor]
+        tier: 3
+        part_search: null
+        est_cost_inr: [200, 500]
+        tools: []
+
+  table_fan:
+    label: Table / pedestal fan
+    aliases: [table fan, pedestal fan, wall fan, stand fan]
+    mains: true
+    lifespan_years: 8
+    faults:
+      blade_jammed:
+        label: Blade jammed / dry bush
+        symptoms: [blade stiff by hand, hums, slow start]
+        tier: 1
+        part_search: null
+        est_cost_inr: [0, 50]
+        tools: [screwdriver, sewing machine oil]
+        steps:
+          - Unplug the fan.
+          - Remove the front guard (clips or ring) and unscrew the blade cap (turns clockwise on most fans).
+          - Pull off the blade and the rear guard nut.
+          - Put 2-3 drops of sewing machine oil where the shaft enters the motor; turn the shaft by hand until free.
+          - Reassemble and test on speed 1.
+      capacitor_weak:
+        label: Weak fan capacitor
+        symptoms: [hums, does not start, starts if pushed]
+        tier: 3
+        part_search: table fan capacitor
+        est_cost_inr: [40, 120]
+        tools: [screwdriver]
+      oscillation_stuck:
+        label: Oscillation gear stripped
+        symptoms: [does not turn side to side, clicking at back]
+        tier: 2
+        part_search: fan oscillation gear box
+        est_cost_inr: [100, 300]
+        tools: [screwdriver]
+
+  electric_iron:
+    label: Electric iron
+    aliases: [iron, press, steam iron, istri]
+    mains: true
+    lifespan_years: 6
+    faults:
+      cord_damaged:
+        label: Damaged power cord
+        symptoms: [works only when cord is bent, exposed wire, cord burnt near plug]
+        tier: 3
+        part_search: iron power cord
+        est_cost_inr: [100, 250]
+        tools: [screwdriver]
+      thermostat_faulty:
+        label: Faulty thermostat
+        symptoms: [does not heat, overheats, temperature knob has no effect]
+        tier: 3
+        part_search: null
+        est_cost_inr: [100, 300]
+        tools: []
+      soleplate_dirty:
+        label: Dirty / sticky soleplate
+        symptoms: [sticks to clothes, brown marks, uneven glide]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [baking soda, cloth]
+        steps:
+          - Unplug the iron and let it cool completely.
+          - Make a paste of 2 spoons baking soda with a little water.
+          - Rub the paste on the soleplate with a soft cloth (avoid steam holes).
+          - Wipe clean with a damp cloth; clear steam holes with a cotton bud.
+          - Heat on low over an old cloth to burn off any residue.
+
+  electric_kettle:
+    label: Electric kettle
+    aliases: [kettle, electric kettle]
+    mains: true
+    lifespan_years: 5
+    faults:
+      limescale:
+        label: Limescale build-up
+        symptoms: [slow boiling, white deposits, switches off early]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [vinegar or lemon]
+        steps:
+          - Fill the kettle half with water and half with white vinegar (or water with 2 lemons' juice).
+          - Boil once, then leave for 1 hour unplugged.
+          - Empty, scrub gently, and boil plain water twice to remove the taste.
+      switch_not_latching:
+        label: Switch does not stay on
+        symptoms: [switch clicks off immediately, light flickers]
+        tier: 3
+        part_search: null
+        est_cost_inr: [100, 300]
+        tools: []
+      base_contact_dirty:
+        label: Dirty base connector
+        symptoms: [no power unless pressed, sparking at base]
+        tier: 0
+        tolerated_hazards: [sparks]
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [dry cloth]
+        steps:
+          - Unplug the base from the wall.
+          - Check the centre connector on the base and under the kettle for dirt or water.
+          - Wipe both completely dry with a dry cloth. Never use water here.
+          - If you see black burn marks or melted plastic, stop - the base needs replacing.
+
+  smartphone:
+    label: Smartphone
+    aliases: [phone, mobile, smartphone, iphone, android]
+    mains: false
+    lifespan_years: 4
+    faults:
+      charging_port_dirty:
+        label: Lint in charging port
+        symptoms: [charges only at an angle, cable loose, slow charging]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [wooden toothpick, torch]
+        steps:
+          - Switch the phone off.
+          - Shine a torch into the charging port and look for lint.
+          - Gently scrape out lint with a wooden toothpick (never metal).
+          - Try a different cable and charger to rule them out.
+      software_hang:
+        label: Software freeze / boot loop
+        symptoms: [stuck on logo, frozen screen, apps crashing]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: []
+        steps:
+          - Force restart (most Android - hold Power + Volume Down for 15 seconds; iPhone - Vol Up, Vol Down, then hold Side button).
+          - If it boots, free up storage and update apps and the OS.
+          - If it loops, boot into Safe Mode and uninstall recently added apps.
+      battery_degraded:
+        label: Degraded battery
+        symptoms: [drains fast, shuts off at 20%, battery health low]
+        tier: 3
+        part_search: null
+        est_cost_inr: [800, 3000]
+        tools: []
+      screen_cracked:
+        label: Cracked screen / display
+        symptoms: [cracked glass, lines on screen, touch not working]
+        tier: 4
+        part_search: null
+        est_cost_inr: [1500, 15000]
+        tools: []
+      charging_port_damaged:
+        label: Damaged charging port
+        symptoms: [no charging with any cable, port loose, bent pins]
+        tier: 3
+        part_search: null
+        est_cost_inr: [300, 1500]
+        tools: []
+
+  laptop:
+    label: Laptop
+    aliases: [laptop, notebook, macbook]
+    mains: false
+    lifespan_years: 6
+    faults:
+      overheating_dust:
+        label: Overheating from dust
+        symptoms: [fan loud, hot, shuts down under load]
+        tier: 2
+        part_search: laptop cleaning kit
+        est_cost_inr: [0, 300]
+        tools: [screwdriver, soft brush]
+      key_stuck:
+        label: Stuck / dirty keys
+        symptoms: [key not pressing, sticky key]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [soft brush]
+        steps:
+          - Shut down and unplug the laptop.
+          - Tilt it to 75 degrees and gently brush around the stuck key.
+          - Use a dry cloth on the keycap edges. Do not pry keys unless you know the clip type.
+      ram_or_storage_upgrade:
+        label: Slow - RAM / SSD upgrade
+        symptoms: [very slow, disk 100%, not enough memory]
+        tier: 2
+        part_search: laptop ssd
+        est_cost_inr: [1500, 5000]
+        tools: [screwdriver]
+      hinge_broken:
+        label: Broken hinge
+        symptoms: [lid loose, cracking near hinge]
+        tier: 3
+        part_search: null
+        est_cost_inr: [800, 3000]
+        tools: []
+      motherboard_fault:
+        label: Motherboard / power fault
+        symptoms: [no power at all, no lights, liquid spilled]
+        tier: 4
+        part_search: null
+        est_cost_inr: [3000, 20000]
+        tools: []
+
+  television:
+    label: Television
+    aliases: [tv, television, led tv, smart tv]
+    mains: true
+    lifespan_years: 8
+    faults:
+      remote_or_input:
+        label: Remote / input / settings issue
+        symptoms: [no signal, wrong input, remote not working]
+        tier: 0
+        part_search: tv remote
+        est_cost_inr: [0, 500]
+        tools: []
+        steps:
+          - Check the remote with a phone camera - press a button and look for the IR LED blinking.
+          - Replace remote batteries.
+          - Press Source/Input and select the correct HDMI/AV.
+          - Unplug the TV for 60 seconds, then switch on again.
+      backlight_failed:
+        label: Backlight failure
+        symptoms: [sound but no picture, image visible with torch]
+        tier: 4
+        part_search: null
+        est_cost_inr: [1500, 5000]
+        tools: []
+      power_board:
+        label: Power supply board fault
+        symptoms: [dead, standby light blinking, clicking]
+        tier: 4
+        part_search: null
+        est_cost_inr: [1500, 6000]
+        tools: []
+
+  washing_machine:
+    label: Washing machine
+    aliases: [washing machine, washer, front load, top load]
+    mains: true
+    lifespan_years: 10
+    faults:
+      filter_clogged:
+        label: Clogged drain filter
+        symptoms: [water not draining, error code, smell]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [towel, shallow tray]
+        steps:
+          - Switch off and unplug the machine.
+          - Open the small flap at the bottom front (front-load) or find the lint filter in the drum (top-load).
+          - Place towels and a tray - water will come out.
+          - Slowly unscrew the filter anti-clockwise and let the water drain.
+          - Clean out coins, hair and lint, then screw it back tightly.
+      door_lock:
+        label: Door lock fault
+        symptoms: [door does not lock, will not start, door locked error]
+        tier: 3
+        part_search: null
+        est_cost_inr: [500, 1500]
+        tools: []
+      inlet_blocked:
+        label: Blocked water inlet
+        symptoms: [no water filling, slow fill]
+        tier: 1
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [pliers]
+        steps:
+          - Close the water tap and unplug the machine.
+          - Unscrew the inlet hose at the back of the machine.
+          - Pull out the small mesh filter with pliers and rinse it.
+          - Refit, open the tap and check for leaks.
+      drum_bearing:
+        label: Drum bearing failure
+        symptoms: [very loud spin, rumbling, drum loose]
+        tier: 4
+        part_search: null
+        est_cost_inr: [2000, 5000]
+        tools: []
+
+  refrigerator:
+    label: Refrigerator
+    aliases: [fridge, refrigerator, freezer]
+    mains: true
+    lifespan_years: 12
+    faults:
+      door_gasket:
+        label: Door gasket not sealing
+        symptoms: [frost build-up, water drip, door not closing tight]
+        tier: 1
+        part_search: refrigerator door gasket
+        est_cost_inr: [0, 1500]
+        tools: [warm water, cloth]
+        steps:
+          - Close the door on a paper slip at several points; if it pulls out easily the seal is weak there.
+          - Clean the rubber gasket with warm soapy water.
+          - Warm a deformed area with a hair dryer (low) and press it back into shape.
+      drain_hole_blocked:
+        label: Blocked defrost drain
+        symptoms: [water pooling inside fridge, ice at back]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [straw or thin pipe, warm water]
+        steps:
+          - Find the small drain hole at the back wall of the fridge compartment.
+          - Push a straw/thin pipe through it gently.
+          - Flush with a little warm water using a syringe or cup.
+      not_cooling_gas:
+        label: Gas leak / compressor fault
+        symptoms: [not cooling at all, compressor running constantly, oily spots]
+        tier: 4
+        part_search: null
+        est_cost_inr: [2000, 8000]
+        tools: []
+
+  microwave:
+    label: Microwave oven
+    aliases: [microwave, oven, otg]
+    mains: true
+    lifespan_years: 9
+    faults:
+      turntable_not_rotating:
+        label: Turntable not rotating
+        symptoms: [plate not turning, uneven heating]
+        tier: 0
+        part_search: microwave turntable coupler
+        est_cost_inr: [0, 300]
+        tools: []
+        steps:
+          - Unplug the microwave.
+          - Lift out the glass plate and the roller ring; clean them.
+          - Check the 3-pronged coupler at the centre is seated and not cracked.
+          - Re-seat everything with the plate's grooves on the coupler.
+      not_heating:
+        label: Not heating (magnetron / HV diode / fuse)
+        symptoms: [runs but food stays cold, buzzing]
+        tier: 4
+        part_search: null
+        est_cost_inr: [800, 3000]
+        tools: []
+      door_switch:
+        label: Door switch fault
+        symptoms: [does not start, light flickers, stops when door touched]
+        tier: 4
+        part_search: null
+        est_cost_inr: [200, 800]
+        tools: []
+
+  air_conditioner:
+    label: Air conditioner
+    aliases: [ac, air conditioner, split ac, window ac]
+    mains: true
+    lifespan_years: 12
+    faults:
+      filter_dirty:
+        label: Dirty filters
+        symptoms: [weak airflow, less cooling, smell]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [water, soft brush]
+        steps:
+          - Switch off the AC and the wall switch.
+          - Open the front panel of the indoor unit and slide out the mesh filters.
+          - Wash them with plain water and a soft brush; dry in shade fully.
+          - Slide back, close the panel and run on cool mode.
+      water_leak_indoor:
+        label: Indoor water leak (drain clogged)
+        symptoms: [water dripping from indoor unit]
+        tier: 2
+        part_search: null
+        est_cost_inr: [0, 500]
+        tools: []
+      gas_low:
+        label: Low refrigerant / compressor
+        symptoms: [fan runs but air not cold, ice on pipes]
+        tier: 4
+        part_search: null
+        est_cost_inr: [1500, 4000]
+        tools: []
+
+  geyser:
+    label: Water heater / geyser
+    aliases: [geyser, water heater, boiler]
+    mains: true
+    lifespan_years: 10
+    faults:
+      element_or_thermostat:
+        label: Heating element / thermostat fault
+        symptoms: [no hot water, trips MCB, lukewarm water]
+        tier: 4
+        part_search: null
+        est_cost_inr: [400, 1500]
+        tools: []
+      leak:
+        label: Tank / valve leak
+        symptoms: [water dripping, pressure valve dripping]
+        tier: 4
+        part_search: null
+        est_cost_inr: [300, 3000]
+        tools: []
+
+  extension_board:
+    label: Extension board / plug
+    aliases: [extension, extension board, spike guard, plug, socket]
+    mains: true
+    lifespan_years: 5
+    faults:
+      fuse_blown:
+        label: Blown fuse / tripped breaker
+        symptoms: [no power, light off]
+        tier: 1
+        part_search: extension board fuse
+        est_cost_inr: [10, 50]
+        tools: []
+        steps:
+          - Unplug the extension board from the wall.
+          - If it has a reset button, press it.
+          - If it has a fuse holder (twist cap), open it and check the fuse wire; replace with the same rating.
+      burnt_socket:
+        label: Burnt / loose socket
+        symptoms: [black marks, melted plastic, loose pins]
+        tier: 4
+        part_search: extension board
+        est_cost_inr: [200, 600]
+        tools: []
+
+  charger_adapter:
+    label: Charger / adapter / cable
+    aliases: [charger, adapter, cable, usb cable, power adapter]
+    mains: false
+    lifespan_years: 3
+    faults:
+      cable_frayed:
+        label: Frayed cable
+        symptoms: [works at an angle, exposed wire at the neck]
+        tier: 1
+        part_search: usb charging cable
+        est_cost_inr: [150, 600]
+        tools: []
+        steps:
+          - Stop using it - a frayed cable can overheat.
+          - Replace the cable with a certified one of the same type.
+      adapter_dead:
+        label: Adapter not working
+        symptoms: [no charging with any cable, no light]
+        tier: 4
+        part_search: mobile charger adapter
+        est_cost_inr: [300, 1500]
+        tools: []
+
+  power_bank:
+    label: Power bank / battery pack
+    aliases: [power bank, battery pack]
+    mains: false
+    lifespan_years: 3
+    faults:
+      not_charging:
+        label: Not charging
+        symptoms: [lights do not come on, does not charge]
+        tier: 4
+        part_search: power bank
+        est_cost_inr: [800, 2500]
+        tools: []
+
+  earphones_headphones:
+    label: Earphones / headphones
+    aliases: [earphones, headphones, earbuds, tws, airpods]
+    mains: false
+    lifespan_years: 3
+    faults:
+      one_side_dead:
+        label: One side not playing
+        symptoms: [sound in one ear only]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [toothpick, cotton bud]
+        steps:
+          - Clean the mesh of the silent earbud gently with a dry toothbrush or toothpick.
+          - Check phone audio balance (Accessibility > Audio balance) is centred.
+          - For TWS - forget the device in Bluetooth, put both buds in the case and reset (usually hold the case button 10-15 s).
+      bluetooth_pairing:
+        label: Bluetooth pairing issue
+        symptoms: [not connecting, disconnects]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: []
+        steps:
+          - Turn Bluetooth off and on on the phone.
+          - Forget the device in Bluetooth settings.
+          - Reset the earbuds / headphones (check the model's reset button sequence).
+          - Pair again with nothing else connected.
+
+  wifi_router:
+    label: Wi-Fi router
+    aliases: [router, wifi, modem, internet box]
+    mains: false
+    lifespan_years: 5
+    faults:
+      connectivity:
+        label: No internet / drops
+        symptoms: [red light, no internet, slow]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: []
+        steps:
+          - Switch off the router for 30 seconds, then on. Wait 2 minutes.
+          - Check the fibre/LAN cable is clicked in properly.
+          - Look at the WAN/PON/LOS light - red LOS means the line is down; call your ISP.
+          - If only Wi-Fi is slow, place the router higher and away from walls/microwaves.
+
+  # ---- Non-electronic examples: the same engine covers furniture, bikes, plumbing...
+
+  chair:
+    label: Chair
+    aliases: [chair, stool, plastic chair, office chair, dining chair]
+    mains: false
+    lifespan_years: 10
+    faults:
+      loose_joint:
+        label: Loose / wobbly joint
+        symptoms: [wobbles, creaks, leg moves]
+        tier: 1
+        part_search: wood glue
+        est_cost_inr: [0, 200]
+        tools: [screwdriver, wood glue, clamp or rope]
+        steps:
+          - Turn the chair upside down and find which joint moves.
+          - If there are screws or bolts, tighten them firmly (don't strip the threads).
+          - For a glued wooden joint, gently pull it apart a little and squeeze wood glue in.
+          - Clamp it tight (or tie with rope) and leave for 24 hours.
+          - Test by pressing hard with your hands before sitting on it.
+      gas_lift_sinking:
+        label: Office-chair gas cylinder sinking
+        symptoms: [seat slowly sinks, will not stay up]
+        tier: 2
+        part_search: office chair gas lift cylinder
+        est_cost_inr: [600, 1500]
+        tools: [pipe wrench, rubber mallet]
+      broken_leg:
+        label: Cracked / broken leg
+        symptoms: [crack in leg, leg snapped]
+        tier: 3
+        part_search: null
+        est_cost_inr: [200, 1000]
+        tools: []
+
+  bicycle:
+    label: Bicycle
+    aliases: [cycle, bicycle, bike, mtb]
+    mains: false
+    lifespan_years: 10
+    faults:
+      flat_tyre:
+        label: Puncture / flat tyre
+        symptoms: [tyre flat, slow leak]
+        tier: 1
+        part_search: bicycle puncture repair kit
+        est_cost_inr: [100, 400]
+        tools: [tyre levers, puncture kit, pump]
+        steps:
+          - Flip the cycle and open the wheel nut/quick-release; remove the wheel.
+          - Lever one side of the tyre off the rim with tyre levers and pull the tube out.
+          - Pump a little air and find the hole by listening or dipping in water.
+          - Roughen the area, apply glue, wait 2 minutes, press the patch on.
+          - Feel inside the tyre for the thorn/glass that caused it before refitting.
+          - Refit the tube and tyre, inflate to the pressure written on the tyre wall.
+      chain_off_or_dry:
+        label: Chain slipping / dry chain
+        symptoms: [chain falls off, squeaks, skips]
+        tier: 0
+        part_search: bicycle chain lube
+        est_cost_inr: [0, 300]
+        tools: [cloth, chain oil]
+        steps:
+          - Shift to the smallest rear gear.
+          - Hook the chain on the front chainring teeth and turn the pedal slowly forward.
+          - Wipe the chain with a cloth, add one drop of oil per link, wipe off the extra.
+      brakes_weak:
+        label: Weak brakes
+        symptoms: [brakes do not stop, lever touches handle]
+        tier: 2
+        part_search: bicycle brake pads
+        est_cost_inr: [150, 500]
+        tools: [allen key]
+
+  water_tap:
+    label: Water tap / faucet
+    aliases: [tap, faucet, nal, mixer tap]
+    mains: false
+    lifespan_years: 10
+    faults:
+      dripping_washer:
+        label: Worn washer / cartridge (dripping)
+        symptoms: [drips when closed, hard to close]
+        tier: 2
+        part_search: tap washer set
+        est_cost_inr: [30, 300]
+        tools: [spanner, screwdriver]
+        steps:
+          - Close the main valve / angle valve below the sink and open the tap to drain.
+          - Pop off the cap and unscrew the handle.
+          - Unscrew the headgear nut with a spanner (wrap it in cloth to avoid scratches).
+          - Replace the rubber washer (or the ceramic cartridge) with the same size.
+          - Reassemble, open the main valve and check for drips.
+      aerator_clogged:
+        label: Clogged aerator (weak flow)
+        symptoms: [low flow, spray uneven]
+        tier: 0
+        part_search: null
+        est_cost_inr: [0, 0]
+        tools: [cloth, vinegar]
+        steps:
+          - Unscrew the tip of the tap by hand (wrap a cloth for grip).
+          - Rinse out the mesh; soak in vinegar for 30 minutes if it has white deposits.
+          - Screw it back on.
+
+  zipper:
+    label: Zip (bag / jacket)
+    aliases: [zip, zipper, chain]
+    mains: false
+    lifespan_years: 5
+    faults:
+      slider_loose:
+        label: Zip slider loose (teeth separate)
+        symptoms: [zip opens after closing, teeth split]
+        tier: 0
+        part_search: zipper repair kit
+        est_cost_inr: [0, 200]
+        tools: [pliers]
+        steps:
+          - Move the slider fully to the bottom (open end).
+          - Gently squeeze the back of the slider with pliers, a little on each side.
+          - Test; squeeze a bit more if it still splits. Don't over-squeeze or it will jam.

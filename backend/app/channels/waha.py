@@ -1,0 +1,303 @@
+"""WhatsApp via WAHA - "bot in your own chat" mode.
+
+There is no bot phone number. Each user links THEIR WhatsApp to WAHA by scanning
+a QR on our website (one WAHA session per user). The bot then lives only in the
+user's own "Message yourself" chat:
+
+  * every event from any other chat is dropped on arrival - not read, stored or logged;
+  * the bot sleeps until the user types the wake word ("jugaad");
+  * the bot's own replies also appear as "fromMe" messages in that chat, so we drop
+    anything sent via the API (payload.source == "api"), anything carrying our
+    invisible marker, and any id we sent - otherwise the bot would talk to itself.
+
+Conversation key for a WhatsApp user = "wa:<waha session name>".
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+import time
+from collections import deque
+from urllib.parse import urlparse
+
+import httpx
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+
+from app.ai import sarvam
+from app.config import get_settings
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+_http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
+_seen_ids: deque[str] = deque(maxlen=5000)   # WAHA may redeliver webhooks
+_sent_ids: deque[str] = deque(maxlen=5000)   # ids of messages the bot sent (loop guard)
+BOT_MARK = "⁣"                          # invisible separator prefixed to bot texts (loop guard)
+WEBHOOK_EVENTS = ["message.any", "session.status"]
+
+
+def conv_key(session: str) -> str:
+    return f"wa:{session}"
+
+
+def session_of(key: str) -> str | None:
+    return key[3:] if key.startswith("wa:") else None
+
+
+def _user(jid: str | None) -> str:
+    """'9198xxxx:12@c.us' / '1234@lid' -> '9198xxxx' / '1234'."""
+    return (jid or "").split("@")[0].split(":")[0]
+
+
+class Waha:
+    def __init__(self) -> None:
+        s = get_settings()
+        self.base = s.waha_url.rstrip("/")
+        self.headers = {"X-Api-Key": s.waha_api_key} if s.waha_api_key else {}
+
+    async def _req(self, method: str, path: str, **kw) -> httpx.Response:
+        r = await _http.request(method, f"{self.base}{path}", headers={**self.headers, **kw.pop("headers", {})}, **kw)
+        if r.status_code >= 400:
+            log.warning("WAHA %s %s -> %s %s", method, path, r.status_code, r.text[:300])
+        return r
+
+    # ------------------------------------------------------------ messages
+    async def send_text(self, session: str, chat_id: str, text: str) -> None:
+        r = await self._req("POST", "/api/sendText", json={
+            "session": session, "chatId": chat_id, "text": BOT_MARK + text, "linkPreview": False,
+        })
+        _remember_sent(r)
+
+    async def send_voice(self, session: str, chat_id: str, ogg_opus: bytes) -> None:
+        r = await self._req("POST", "/api/sendVoice", json={
+            "session": session, "chatId": chat_id,
+            "file": {"mimetype": "audio/ogg; codecs=opus", "data": base64.b64encode(ogg_opus).decode()},
+        })
+        _remember_sent(r)
+
+    async def react(self, session: str, message_id: str, emoji: str) -> None:
+        await self._req("PUT", "/api/reaction", json={"session": session, "messageId": message_id, "reaction": emoji})
+
+    async def download(self, url: str) -> bytes:
+        # WAHA builds media URLs from its own base URL (often localhost) - re-point them at WAHA_URL.
+        u = urlparse(url)
+        r = await self._req("GET", f"{u.path}{'?' + u.query if u.query else ''}")
+        r.raise_for_status()
+        return r.content
+
+    # ------------------------------------------------------------ sessions
+    async def upsert_session(self, name: str) -> bool:
+        s = get_settings()
+        config = {
+            "webhooks": [{
+                "url": f"{s.public_base_url.rstrip('/')}/webhook/waha?secret={s.webhook_secret}",
+                "events": WEBHOOK_EVENTS,
+                "retries": {"policy": "constant", "delaySeconds": 2, "attempts": 5},
+            }],
+            "metadata": {"app": "jugaad-fixer"},
+            # Don't even emit events for groups/status/channels/broadcasts.
+            "ignore": {"status": True, "groups": True, "channels": True, "broadcast": True},
+        }
+        for cfg in (config, {k: v for k, v in config.items() if k != "ignore"}):  # older WAHA: no "ignore"
+            r = await self._req("POST", "/api/sessions", json={"name": name, "start": True, "config": cfg})
+            if r.status_code < 300:
+                return True
+            if r.status_code in (409, 422) or "exist" in r.text.lower():  # already exists -> update + start
+                r = await self._req("PUT", f"/api/sessions/{name}", json={"name": name, "config": cfg})
+                if r.status_code < 300:
+                    await self._req("POST", f"/api/sessions/{name}/start")
+                    return True
+        return False
+
+    async def get_session(self, name: str) -> dict | None:
+        r = await self._req("GET", f"/api/sessions/{name}")
+        return r.json() if r.status_code == 200 else None
+
+    async def count_sessions(self) -> int:
+        r = await self._req("GET", "/api/sessions", params={"all": "true"})
+        return len(r.json()) if r.status_code == 200 else 0
+
+    async def qr_png_b64(self, name: str) -> str | None:
+        r = await self._req("GET", f"/api/{name}/auth/qr", params={"format": "image"}, headers={"Accept": "application/json"})
+        return r.json().get("data") if r.status_code == 200 else None
+
+    async def request_code(self, name: str, phone: str) -> str | None:
+        r = await self._req("POST", f"/api/{name}/auth/request-code", json={"phoneNumber": phone})
+        return r.json().get("code") if r.status_code < 300 else None
+
+    async def delete_session(self, name: str) -> None:
+        await self._req("POST", f"/api/sessions/{name}/logout")
+        await self._req("DELETE", f"/api/sessions/{name}")
+
+
+waha = Waha()
+
+
+def _remember_sent(r: httpx.Response) -> None:
+    try:
+        j = r.json()
+        mid = j.get("id") if isinstance(j, dict) else None
+        if isinstance(mid, dict):
+            mid = mid.get("_serialized") or mid.get("id")
+        if mid:
+            _sent_ids.append(str(mid))
+    except Exception:
+        pass
+
+
+async def _self_chat_id(session: str) -> str | None:
+    """Where to send replies: the self-chat id we last saw, else the account's own id."""
+    from app.runtime import agent
+
+    cached = await agent.store.kv_get(f"selfchat:{session}")
+    if cached:
+        return cached
+    info = await waha.get_session(session)
+    me = (info or {}).get("me") or {}
+    return me.get("id")
+
+
+async def notify(key: str, text: str) -> None:
+    """Send a message into a conversation. Non-WhatsApp keys (web demo, dev) are ignored."""
+    session = session_of(key)
+    if not session:
+        return
+    chat_id = await _self_chat_id(session)
+    if chat_id:
+        await waha.send_text(session, chat_id, text)
+
+
+# ---------------------------------------------------------------- webhook
+def _is_user_self_chat_message(payload: dict, me: dict | None) -> bool:
+    if not payload.get("fromMe"):
+        return False                                          # someone else wrote to the user
+    if payload.get("source") == "api":
+        return False                                          # sent by us (or another API client)
+    if (payload.get("body") or "").startswith(BOT_MARK) or payload.get("id") in _sent_ids:
+        return False                                          # our own reply echoed back
+    frm, to = payload.get("from"), payload.get("to")
+    if frm and to and frm == to:
+        return True
+    my_ids = {_user((me or {}).get(k)) for k in ("id", "lid")} - {""}
+    return _user(to) in my_ids                                # self chat via a different id form
+
+
+@router.post("/webhook/waha")
+async def waha_webhook(request: Request, background: BackgroundTasks, secret: str = "") -> dict:
+    s = get_settings()
+    if s.webhook_secret and secret != s.webhook_secret:
+        raise HTTPException(status_code=401)
+    event = await request.json()
+    kind = event.get("event")
+    session = event.get("session") or s.waha_session
+    payload = event.get("payload") or {}
+
+    if kind == "session.status":
+        background.add_task(_on_status, session, payload, event.get("me"))
+    elif kind in ("message.any", "message"):
+        # Privacy gate: everything that isn't the user typing in their own chat stops here.
+        if not _is_user_self_chat_message(payload, event.get("me")):
+            return {"ok": True}
+        msg_id = payload.get("id")
+        if msg_id in _seen_ids:
+            return {"ok": True}
+        _seen_ids.append(msg_id)
+        background.add_task(_handle_message, session, payload)  # ack instantly; WAHA must not wait on the LLM
+    return {"ok": True}
+
+
+async def _on_status(session: str, payload: dict, me: dict | None) -> None:
+    from app.runtime import agent
+
+    if payload.get("status") != "WORKING":
+        return
+    if await agent.store.kv_get(f"welcomed:{session}"):
+        return
+    me = me or ((await waha.get_session(session)) or {}).get("me") or {}
+    if not me.get("id"):
+        return
+    await agent.store.kv_put(f"welcomed:{session}", str(time.time()))
+    await waha.send_text(
+        session,
+        me["id"],
+        "✅ *Jugaad Fixer is connected!*\n\n"
+        "I live only in this chat (your *Message yourself* chat) and never read your other chats.\n\n"
+        "Type *jugaad* here whenever something breaks - phone, fan, mixer, chair, bike, anything. "
+        "Send a photo, a voice note, or just describe it.\n"
+        "Type *bye* and I'll go quiet.",
+    )
+
+
+async def _handle_message(session: str, payload: dict) -> None:
+    from app.runtime import agent
+
+    key = conv_key(session)
+    chat_id: str = payload.get("to") or payload["from"]
+    await agent.store.kv_put(f"selfchat:{session}", chat_id)
+
+    text: str = payload.get("body") or ""
+    media = payload.get("media") or {}
+    mime: str = media.get("mimetype") or ""
+    has_media = bool(payload.get("hasMedia") and media.get("url"))
+    image, was_voice, reacted = None, False, False
+
+    try:
+        # Asleep and no wake word -> it's just the user's notes. Don't touch media at all.
+        case = await agent.store.get_case(key)
+        timeout = get_settings().active_timeout_minutes * 60
+        awake = case.active and time.time() - case.last_active_at < timeout
+        if not awake and not text.strip().lower().startswith(("jug", "jud")):
+            await agent.handle_self_chat(key, text)  # lets the brain mark the case asleep
+            return
+
+        await waha.react(session, payload["id"], "👀")  # instant feedback while we think
+        reacted = True
+
+        if has_media:
+            data = await waha.download(media["url"])
+            if mime.startswith("image/"):
+                image = (data, mime)
+            elif mime.startswith("audio/"):
+                transcript, _lang = await sarvam.speech_to_text(data, mime)
+                text = f"{text}\n{transcript}".strip()
+                was_voice = True
+            elif mime.startswith("video/"):
+                await notify(key, "🎥 I can't watch recorded videos yet - send a photo, or type *video* to show me live.")
+
+        if not text and not image:
+            return
+
+        replies, case = await agent.handle_self_chat(key, text, image)
+        if not case:
+            return
+
+        if was_voice != case.reply_in_voice:  # mirror the user's medium
+            async with agent.lock(key):
+                fresh = await agent.store.get_case(key)
+                fresh.reply_in_voice = was_voice
+                await agent.store.save_case(fresh)
+            case.reply_in_voice = was_voice
+
+        for i, reply in enumerate(replies):
+            await waha.send_text(session, chat_id, reply)
+            # Speak short conversational replies (not long cards with links) when the user spoke to us.
+            if case.reply_in_voice and i == 0 and len(reply) < 600 and "http" not in reply:
+                asyncio.create_task(_send_voice(session, chat_id, reply, case.language))
+    except Exception:
+        log.exception("failed handling self-chat message in session %s", session)
+        await waha.send_text(session, chat_id, "😅 Sorry, something went wrong on my side. Please send that again.")
+    finally:
+        if reacted:
+            await waha.react(session, payload["id"], "")
+
+
+async def _send_voice(session: str, chat_id: str, text: str, language: str) -> None:
+    try:
+        clean = text.replace("*", "").replace("_", "")
+        audio = await sarvam.text_to_speech(clean, language)
+        if audio:
+            await waha.send_voice(session, chat_id, audio)
+    except Exception as e:
+        log.warning("TTS failed: %s", e)

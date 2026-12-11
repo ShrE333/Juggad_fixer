@@ -1,0 +1,103 @@
+"""Per-user repair case: everything the agent knows about one broken item (any object)."""
+
+from __future__ import annotations
+
+import time
+from enum import Enum
+
+from pydantic import BaseModel, Field
+
+
+class Stage(str, Enum):
+    DIAGNOSING = "diagnosing"  # gathering photos/answers until confident
+    VERDICT = "verdict"        # verdict given, waiting for "start" / "video" / more info
+    GUIDING = "guiding"        # walking through DIY steps one at a time
+    DONE = "done"
+
+
+class DeviceInfo(BaseModel):
+    item: str | None = None          # free text, any object: "Prestige induction cooktop", "wooden chair"
+    kb_device: str | None = None     # playbook key if one matches, else None
+    brand: str | None = None
+    model: str | None = None
+    part_numbers: list[str] = Field(default_factory=list)
+    age_years: float | None = None
+    under_warranty: bool | None = None
+
+
+class Hypothesis(BaseModel):
+    fault_key: str
+    description: str = ""
+    probability: float = 0.0
+
+
+class Turn(BaseModel):
+    role: str  # "user" | "agent"
+    text: str
+    ts: float = Field(default_factory=time.time)
+
+
+class Case(BaseModel):
+    chat_id: str
+    stage: Stage = Stage.DIAGNOSING
+    language: str = "en-IN"
+    reply_in_voice: bool = False
+    user_skill: str = "novice"
+
+    device: DeviceInfo = Field(default_factory=DeviceInfo)
+    symptoms: list[str] = Field(default_factory=list)
+    observations: list[str] = Field(default_factory=list)
+    hazards: list[str] = Field(default_factory=list)
+    hypotheses: list[Hypothesis] = Field(default_factory=list)
+    confidence: float = 0.0
+    questions_asked: int = 0
+
+    # Generic risk attributes from the LLM (access, skill, energy_sources, ...) - see triage.TriageInput
+    fault_attrs: dict = Field(default_factory=dict)
+    fault_description: str = ""
+    kb_fault: str | None = None
+
+    verdict: dict | None = None
+    steps: list[str] = Field(default_factory=list)
+    step_idx: int = 0
+
+    warranty_info: str | None = None
+    warranty_lookup_started: bool = False
+
+    active: bool = False             # self-chat mode: woken up with the wake word
+    last_active_at: float = 0.0
+
+    image_keys: list[str] = Field(default_factory=list)
+    history: list[Turn] = Field(default_factory=list)
+    updated_at: float = Field(default_factory=time.time)
+
+    def add_turn(self, role: str, text: str, keep: int = 30) -> None:
+        self.history.append(Turn(role=role, text=text))
+        self.history = self.history[-keep:]
+
+    def top_hypothesis(self) -> Hypothesis | None:
+        return max(self.hypotheses, key=lambda h: h.probability) if self.hypotheses else None
+
+    def summary(self) -> str:
+        """Short context block injected into prompts (WhatsApp and live call)."""
+        d = self.device
+        lines = [
+            f"Item: {d.item or 'unknown'} (playbook: {d.kb_device or 'none'}) | brand: {d.brand or '?'} | model: {d.model or '?'}"
+            f" | part numbers: {', '.join(d.part_numbers) or '-'} | age: {d.age_years or '?'} yrs"
+            f" | under warranty: {d.under_warranty if d.under_warranty is not None else '?'}",
+            f"User skill: {self.user_skill} | language: {self.language}",
+            f"Symptoms: {'; '.join(self.symptoms) or '-'}",
+            f"Observations from photos: {'; '.join(self.observations[-8:]) or '-'}",
+            f"Hazards: {', '.join(self.hazards) or 'none'}",
+            f"Current fault hypothesis: {self.fault_description or '-'} | risk attributes: {self.fault_attrs or '-'}",
+            "Hypotheses: "
+            + (", ".join(f"{h.fault_key} ({h.probability:.0%})" for h in self.hypotheses) or "-"),
+        ]
+        if self.verdict:
+            lines.append(f"Verdict: {self.verdict['tier']} - {self.verdict['fault_label']}")
+        if self.steps:
+            lines.append(f"Repair steps (currently on step {self.step_idx + 1}/{len(self.steps)}):")
+            lines += [f"  {i + 1}. {s}" for i, s in enumerate(self.steps)]
+        if self.warranty_info:
+            lines.append(f"Warranty/service info: {self.warranty_info}")
+        return "\n".join(lines)
