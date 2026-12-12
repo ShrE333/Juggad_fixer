@@ -81,3 +81,15 @@ def test_sleeps_until_wake_word_and_goes_quiet_on_bye(monkeypatch):
         assert r == ["Does the fan hum when switched on?"]
 
     asyncio.run(flow())
+
+
+def test_self_chat_addressed_by_lid():
+    """WhatsApp's newer self-chat form: sent from the phone number to the account's hidden LID."""
+    ok = wa._is_user_self_chat_message
+    me_no_lid = {"id": "919876543210@c.us", "pushName": "Asha"}
+    payload = msg(**{"from": "919876543210@c.us", "to": "55512345@lid"})
+    assert not ok(payload, me_no_lid)                                   # without knowing the LID...
+    assert ok(payload, me_no_lid, {"919876543210", "55512345"})         # ...looked up from WAHA: accepted
+    assert not ok(msg(**{"from": "919876543210@c.us", "to": "777@lid"}), me_no_lid, {"919876543210", "55512345"})
+    raw = msg(**{"from": "919876543210@c.us", "to": "x@lid", "_data": {"Info": {"Chat": "55512345@lid", "Sender": "55512345:7@lid"}}})
+    assert ok(raw, me_no_lid)                                           # GOWS raw info: Chat == Sender

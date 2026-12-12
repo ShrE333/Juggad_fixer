@@ -18,7 +18,9 @@ _resolved: dict[str, str] = {}
 
 @lru_cache
 def client() -> genai.Client:
-    return genai.Client(api_key=get_settings().gemini_api_key)
+    # Pin the API version: newer google-genai releases default to "v1", where the Live
+    # (video/voice) models don't exist - the call then fails with a 404 on the websocket.
+    return genai.Client(api_key=get_settings().gemini_api_key, http_options={"api_version": "v1beta"})
 
 
 async def _models_supporting(action: str) -> list[str]:

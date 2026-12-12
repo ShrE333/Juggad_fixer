@@ -257,7 +257,7 @@ async def notify(key: str, text: str) -> None:
 
 
 # ---------------------------------------------------------------- webhook
-def _is_user_self_chat_message(payload: dict, me: dict | None) -> bool:
+def _is_user_self_chat_message(payload: dict, me: dict | None, extra_ids: set[str] | None = None) -> bool:
     if not payload.get("fromMe"):
         return False                                          # someone else wrote to the user
     if payload.get("source") == "api":
@@ -265,10 +265,52 @@ def _is_user_self_chat_message(payload: dict, me: dict | None) -> bool:
     if (payload.get("body") or "").startswith(BOT_MARK) or payload.get("id") in _sent_ids:
         return False                                          # our own reply echoed back
     frm, to = payload.get("from"), payload.get("to")
-    if frm and to and frm == to:
+    if frm and to and _user(frm) == _user(to):
         return True
-    my_ids = {_user((me or {}).get(k)) for k in ("id", "lid")} - {""}
-    return _user(to) in my_ids                                # self chat via a different id form
+    # WhatsApp now often addresses "Message yourself" by the account's hidden LID (…@lid)
+    # instead of its phone number (…@c.us), so compare against every id form we know.
+    my_ids = ({_user((me or {}).get(k)) for k in ("id", "lid")} | (extra_ids or set())) - {""}
+    if _user(to) in my_ids:
+        return True
+    # GOWS also passes whatsmeow's raw info: in the self chat, Chat == the sender's own JID.
+    info = ((payload.get("_data") or {}).get("Info") or {})
+    chat, sender = _user(info.get("Chat")), _user(info.get("Sender"))
+    return bool(chat) and (chat == sender or chat in my_ids)
+
+
+_my_ids_cache: dict[str, set[str]] = {}
+
+
+async def my_ids(session: str, me: dict | None) -> set[str]:
+    """Every id form of the linked account (phone number and LID), looked up once per session."""
+    if session in _my_ids_cache:
+        return _my_ids_cache[session]
+    ids = {_user((me or {}).get(k)) for k in ("id", "lid")}
+    info = await waha.get_session(session) or {}
+    sme = info.get("me") or {}
+    ids |= {_user(sme.get("id")), _user(sme.get("lid"))}
+    phone = _user(sme.get("id") or (me or {}).get("id"))
+    if phone:
+        r = await waha._req("GET", f"/api/{session}/lids/pn/{phone}")   # WAHA: phone number -> LID
+        if r.status_code == 200:
+            try:
+                ids.add(_user((r.json() or {}).get("lid")))
+            except Exception:
+                pass
+    ids -= {""}
+    if ids:
+        _my_ids_cache[session] = ids
+    return ids
+
+
+def _drop_shape(payload: dict, me: dict | None, ids: set[str]) -> str:
+    """Why a user-typed message was dropped - ids reduced to their kind, never numbers or text."""
+    def kind(j):
+        return (j or "-").split("@")[-1] if j else "-"
+    info = ((payload.get("_data") or {}).get("Info") or {})
+    return (f"from={kind(payload.get('from'))} to={kind(payload.get('to'))} source={payload.get('source')} "
+            f"to_is_mine={_user(payload.get('to')) in ids} me_has_lid={bool((me or {}).get('lid'))} "
+            f"known_ids={len(ids)} raw_chat={kind(info.get('Chat'))}")
 
 
 @router.post("/webhook/waha")
@@ -285,7 +327,11 @@ async def waha_webhook(request: Request, background: BackgroundTasks, secret: st
         background.add_task(_on_status, session, payload, event.get("me"))
     elif kind in ("message.any", "message"):
         # Privacy gate: everything that isn't the user typing in their own chat stops here.
-        if not _is_user_self_chat_message(payload, event.get("me")):
+        if not payload.get("fromMe") or payload.get("source") == "api":
+            return {"ok": True}                                   # cheap early exit, no lookups
+        ids = await my_ids(session, event.get("me"))
+        if not _is_user_self_chat_message(payload, event.get("me"), ids):
+            log.info("self-chat filter dropped a message in %s (%s)", session, _drop_shape(payload, event.get("me"), ids))
             return {"ok": True}
         msg_id = payload.get("id")
         if msg_id in _seen_ids:
