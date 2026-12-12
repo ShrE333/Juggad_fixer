@@ -142,6 +142,7 @@ uvicorn app.main:app --reload
 ```
 
 Talk to the agent without WhatsApp at `http://localhost:8000/docs` → `POST /dev/chat`.
+Locally, WhatsApp linking won't work: `WAHA_URL=http://waha:3000` only resolves inside the Easypanel project. The site then says *"WhatsApp service is unreachable"* (that's expected). Point `WAHA_URL` at a WAHA you can reach to test linking locally.
 For the live page on a phone you need HTTPS. Use your Easypanel domain or `cloudflared tunnel --url http://localhost:8000`.
 
 ## Deploy on AWS (Easypanel on EC2)
@@ -151,6 +152,14 @@ For the live page on a phone you need HTTPS. Use your Easypanel domain or `cloud
 3. **DynamoDB**: create table `jugaad_fixer` with partition key `pk` (String) and TTL attribute `ttl`. **S3**: create a bucket for photos. Attach an **IAM role** to the EC2 instance with access to both, then set `DYNAMODB_TABLE` and `S3_BUCKET`.
 4. Make sure WAHA is **2026.6.1 or newer** (free multi-session) and that it can reach `PUBLIC_BASE_URL`. No manual webhook setup is needed: each user's session is created with the webhook.
 5. Open `https://<your-domain>/` → Connect WhatsApp → scan → type **jugaad** in *Message yourself*.
+
+## Troubleshooting
+
+- **`GET /api/diag?secret=<WEBHOOK_SECRET>`**: one JSON view of everything the app depends on: which API keys are set, which Gemini models are *actually* in use, WAHA version, and every WAHA session with its status and whether our webhook is attached.
+- **Sessions linked from the WAHA dashboard** are picked up automatically: every 60 s the backend attaches its webhook to any WAHA session that lacks it, keeping that session's other webhooks. To do it right away: `POST /api/admin/sync?secret=<WEBHOOK_SECRET>`.
+- **Gemini model names**: if `GEMINI_MODEL` / `GEMINI_LIVE_MODEL` isn't available for your key, the backend picks the best available model and logs a warning (it used to fail silently, so the video call hung up straight away).
+- **Video call ends instantly**: the call page now shows the real reason (missing key, model, quota).
+- **Phone says "couldn't link device"**: update the WAHA image (`devlikeapro/waha:gows` or `latest`). WhatsApp rejects outdated linked-device clients.
 
 ## Roadmap
 - [ ] Repair history and "fixed it!" outcomes in DynamoDB → learn which verdicts were right

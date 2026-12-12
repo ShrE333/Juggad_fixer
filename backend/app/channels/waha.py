@@ -57,8 +57,25 @@ class Waha:
         self.base = s.waha_url.rstrip("/")
         self.headers = {"X-Api-Key": s.waha_api_key} if s.waha_api_key else {}
 
+        self.unreachable: str | None = None   # last network error, None once WAHA answers again
+        self._last_unreachable_log = 0.0
+
     async def _req(self, method: str, path: str, **kw) -> httpx.Response:
-        r = await _http.request(method, f"{self.base}{path}", headers={**self.headers, **kw.pop("headers", {})}, **kw)
+        headers = {**self.headers, **kw.pop("headers", {})}
+        try:
+            r = await _http.request(method, f"{self.base}{path}", headers=headers, **kw)
+        except httpx.RequestError as e:
+            # WAHA down / wrong WAHA_URL (e.g. running locally, where http://waha:3000 doesn't exist).
+            # Answer like a 503 so every caller degrades gracefully instead of a 500 crash.
+            self.unreachable = f"{type(e).__name__}: {e}"
+            if time.time() - self._last_unreachable_log > 600:  # don't flood the log every minute
+                self._last_unreachable_log = time.time()
+                log.warning("WAHA unreachable at %s (%s) - check WAHA_URL and that WAHA is running", self.base, self.unreachable)
+            return httpx.Response(503, json={"error": "waha_unreachable", "detail": self.unreachable},
+                                  request=httpx.Request(method, f"{self.base}{path}"))
+        if self.unreachable:
+            log.info("WAHA reachable again at %s", self.base)
+            self.unreachable = None
         if r.status_code >= 400:
             log.warning("WAHA %s %s -> %s %s", method, path, r.status_code, r.text[:300])
         return r
@@ -89,13 +106,8 @@ class Waha:
 
     # ------------------------------------------------------------ sessions
     async def upsert_session(self, name: str) -> bool:
-        s = get_settings()
         config = {
-            "webhooks": [{
-                "url": f"{s.public_base_url.rstrip('/')}/webhook/waha?secret={s.webhook_secret}",
-                "events": WEBHOOK_EVENTS,
-                "retries": {"policy": "constant", "delaySeconds": 2, "attempts": 5},
-            }],
+            "webhooks": [our_webhook()],
             "metadata": {"app": "jugaad-fixer"},
             # Don't even emit events for groups/status/channels/broadcasts.
             "ignore": {"status": True, "groups": True, "channels": True, "broadcast": True},
@@ -123,9 +135,50 @@ class Waha:
         r = await self._req("GET", f"/api/{name}/auth/qr", params={"format": "image"}, headers={"Accept": "application/json"})
         return r.json().get("data") if r.status_code == 200 else None
 
+    async def wait_for_status(self, name: str, wanted: set[str], timeout_s: float = 20) -> str | None:
+        """Poll until the session reaches one of `wanted` (a fresh session is STARTING for a few seconds)."""
+        deadline = time.time() + timeout_s
+        st = None
+        while time.time() < deadline:
+            st = ((await self.get_session(name)) or {}).get("status")
+            if st in wanted:
+                return st
+            await asyncio.sleep(1)
+        return st
+
     async def request_code(self, name: str, phone: str) -> str | None:
+        # WAHA only issues a pairing code while the session is waiting for a scan.
+        await self.wait_for_status(name, {"SCAN_QR_CODE"})
         r = await self._req("POST", f"/api/{name}/auth/request-code", json={"phoneNumber": phone})
         return r.json().get("code") if r.status_code < 300 else None
+
+    async def list_sessions(self) -> list[dict]:
+        r = await self._req("GET", "/api/sessions", params={"all": "true"})
+        return r.json() if r.status_code == 200 else []
+
+    async def version(self) -> dict | None:
+        r = await self._req("GET", "/api/server/version")
+        return r.json() if r.status_code == 200 else None
+
+    async def ensure_webhook(self, info: dict) -> bool:
+        """Attach our webhook to a session that doesn't have it (e.g. one linked from the WAHA dashboard).
+
+        Returns True if the session was changed. Existing config (other webhooks etc.) is kept.
+        """
+        name = info.get("name")
+        config = dict(info.get("config") or {})
+        hooks = list(config.get("webhooks") or [])
+        target = our_webhook()
+        if any(h.get("url") == target["url"] for h in hooks):
+            return False
+        # Drop stale copies of our hook (old secret / old domain path), keep everyone else's.
+        hooks = [h for h in hooks if "/webhook/waha" not in (h.get("url") or "")] + [target]
+        config["webhooks"] = hooks
+        r = await self._req("PUT", f"/api/sessions/{name}", json={"name": name, "config": config})
+        if r.status_code >= 300:
+            return False
+        log.info("attached Jugaad Fixer webhook to WAHA session %s (status %s)", name, info.get("status"))
+        return True
 
     async def delete_session(self, name: str) -> None:
         await self._req("POST", f"/api/sessions/{name}/logout")
@@ -133,6 +186,40 @@ class Waha:
 
 
 waha = Waha()
+
+
+def our_webhook() -> dict:
+    s = get_settings()
+    return {
+        "url": f"{s.public_base_url.rstrip('/')}/webhook/waha?secret={s.webhook_secret}",
+        "events": WEBHOOK_EVENTS,
+        "retries": {"policy": "constant", "delaySeconds": 2, "attempts": 5},
+    }
+
+
+async def sync_sessions() -> dict:
+    """Make every WAHA session talk to us - sessions created on our website AND ones
+    the team links by hand in the WAHA dashboard. Already-WORKING sessions get the
+    welcome message once their webhook is in place."""
+    changed, sessions = [], await waha.list_sessions()
+    for info in sessions:
+        try:
+            if await waha.ensure_webhook(info):
+                changed.append(info.get("name"))
+            if info.get("status") == "WORKING":
+                await _on_status(info.get("name"), {"status": "WORKING"}, info.get("me"))
+        except Exception:
+            log.exception("sync failed for session %s", info.get("name"))
+    return {"sessions": [{"name": i.get("name"), "status": i.get("status")} for i in sessions], "webhook_added": changed}
+
+
+async def sync_loop(every_s: int = 60) -> None:
+    while True:
+        try:
+            await sync_sessions()
+        except Exception:
+            log.exception("WAHA session sync failed")
+        await asyncio.sleep(every_s)
 
 
 def _remember_sent(r: httpx.Response) -> None:

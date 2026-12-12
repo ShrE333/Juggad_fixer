@@ -73,7 +73,6 @@ TOOLS = [
                 "name": "assess_repair",
                 "description": "Decide whether the fault is a safe home fix or needs an expert. MUST be called "
                 "before telling the user. Returns the final verdict, reasons, safety notes and links.",
-                "behavior": "BLOCKING",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
@@ -139,10 +138,63 @@ async def live_ws(ws: WebSocket, token: str) -> None:
         await call.run()
     except WebSocketDisconnect:
         pass
-    except Exception:
+    except Exception as e:
         log.exception("live call failed for %s", chat_id)
+        # Tell the page WHY instead of silently dropping the socket.
+        try:
+            await ws.send_json({"type": "status", "state": "error", "message": _friendly_error(e)})
+        except Exception:
+            pass
     finally:
         await call.finish()
+        try:
+            await ws.close()
+        except Exception:
+            pass
+
+
+def _friendly_error(e: Exception) -> str:
+    msg = str(e)
+    low = msg.lower()
+    if not get_settings().gemini_api_key:
+        return "The video assistant isn't configured (GEMINI_API_KEY missing on the server)."
+    if "api key" in low or "permission" in low or "401" in low or "403" in low:
+        return "The video assistant's API key was rejected. Please tell the admin."
+    if "not found" in low or "404" in low or "not supported" in low:
+        return "The video AI model isn't available right now. Please tell the admin."
+    if "quota" in low or "429" in low or "exhausted" in low:
+        return "The video assistant is busy (quota reached). Please try again in a minute."
+    return f"Couldn't start the video assistant: {msg[:160]}"
+
+
+def _kb_matches(kb_key: str, text: str) -> bool:
+    """True if a playbook device plausibly is the item described in `text`."""
+    dev = get_device(kb_key)
+    if not dev:
+        return False
+    text = f" {text.lower()} "
+    names = {dev.label.lower(), kb_key.replace("_", " "), *[a.lower() for a in dev.aliases]}
+    return any(f" {n} " in text or (len(n) > 4 and n in text) for n in names if n)
+
+
+def _clean_attrs(args: dict) -> dict:
+    """Keep only valid enum values from the model's tool call; unknown ones fall back to safe defaults."""
+    out: dict = {}
+    if args.get("access") in ACCESS:
+        out["access"] = args["access"]
+    if args.get("skill") in SKILL:
+        out["skill"] = args["skill"]
+    energy = [e for e in args.get("energy_sources") or [] if e in ENERGY_DANGER_DEPTH]
+    if energy:
+        out["energy_sources"] = energy
+    for k in ("special_tools",):
+        if args.get(k):
+            out[k] = [str(x) for x in args[k]]
+    if "safety_critical" in args:
+        out["safety_critical"] = bool(args["safety_critical"])
+    if args.get("part_needed"):
+        out["part_needed"] = str(args["part_needed"])
+    return out
 
 
 class LiveCall:
@@ -152,14 +204,15 @@ class LiveCall:
         self.transcript: list[tuple[str, str]] = []
         self._partial = {"user": "", "agent": ""}
 
-    def _config(self) -> dict:
+    def _config(self, model: str) -> dict:
         s = get_settings()
         system = (
             f"{prompts.LIVE_SYSTEM}\n\nWHAT YOU ALREADY KNOW FROM THE WHATSAPP CHAT:\n{self.case.summary()}\n\n"
             f"Playbook item keys (for assess_repair.kb_device): {', '.join(load_kb())}"
         )
         speech: dict = {"voice_config": {"prebuilt_voice_config": {"voice_name": s.gemini_live_voice}}}
-        if self.case.language:
+        # Native-audio models pick the language from the user's speech and reject language_code.
+        if self.case.language and "native-audio" not in model:
             speech["language_code"] = self.case.language
         return {
             "response_modalities": ["AUDIO"],
@@ -173,7 +226,9 @@ class LiveCall:
         }
 
     async def run(self) -> None:
-        async with gemini.client().aio.live.connect(model=get_settings().gemini_live_model, config=self._config()) as session:
+        model = await gemini.live_model()
+        log.info("starting live call %s on %s", self.case.chat_id, model)
+        async with gemini.client().aio.live.connect(model=model, config=self._config(model)) as session:
             from app.channels.waha import session_of
 
             await self.ws.send_json({
@@ -269,11 +324,22 @@ class LiveCall:
                 return {"result": "saved", "warranty_info": c.warranty_info or "lookup started in background"}
 
             if name == "assess_repair":
-                if args.get("kb_device") and get_device(args["kb_device"]):
-                    d.kb_device = args["kb_device"]
-                c.kb_fault = args.get("kb_fault") if get_fault(d.kb_device, args.get("kb_fault")) else None
                 c.fault_description = args.get("fault_description") or c.fault_description
-                c.fault_attrs = {k: args[k] for k in ("access", "skill", "energy_sources", "special_tools", "safety_critical", "part_needed") if k in args}
+                notes: list[str] = []
+                # Only use a playbook if it really is the item on camera (the model once filed a
+                # wireless mouse under "table_fan", which would have fed it fan repair steps).
+                kb = args.get("kb_device") or ""
+                if kb and _kb_matches(kb, f"{d.item or ''} {c.fault_description or ''}"):
+                    d.kb_device = kb
+                else:
+                    if kb:
+                        notes.append(f"kb_device '{kb}' ignored: it doesn't match the item ({d.item or 'unknown'}).")
+                    if d.kb_device and not _kb_matches(d.kb_device, f"{d.item or ''} {c.fault_description or ''}"):
+                        d.kb_device = None
+                c.kb_fault = args.get("kb_fault") if d.kb_device and get_fault(d.kb_device, args.get("kb_fault")) else None
+                attrs = _clean_attrs(args)
+                notes += [f"'{k}' value ignored (not a valid option)" for k in ("access", "skill") if k in args and k not in attrs]
+                c.fault_attrs = attrs
                 c.hazards = list(dict.fromkeys(c.hazards + [h for h in args.get("hazards", []) if h in HAZARDS]))
                 if args.get("user_skill") in ("novice", "some", "experienced"):
                     c.user_skill = args["user_skill"]
@@ -285,6 +351,8 @@ class LiveCall:
                 await self._save()
                 await self.ws.send_json({"type": "verdict", **c.verdict})
                 result = {**c.verdict, "instruction": "Explain this verdict simply. It is final."}
+                if notes:
+                    result["notes"] = notes
                 if v.curated_steps:
                     result["safety_reviewed_steps"] = v.curated_steps
                 return result

@@ -35,8 +35,11 @@ async def _auth(session: str, owner_key: str) -> None:
 @router.post("")
 async def create() -> dict:
     s = get_settings()
+    n_sessions = await waha.count_sessions()
+    if waha.unreachable:
+        raise HTTPException(status_code=503, detail="WhatsApp service is unreachable right now - please try again in a minute.")
     if s.waha_multi_session:
-        if await waha.count_sessions() >= s.max_sessions:
+        if n_sessions >= s.max_sessions:
             raise HTTPException(status_code=503, detail="We're at capacity right now - please try again later.")
         session = f"jf_{secrets.token_hex(6)}"
     else:

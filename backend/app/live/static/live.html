@@ -147,7 +147,10 @@ function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/live/${token}`);
   ws.binaryType = "arraybuffer";
   ws.onmessage = (e) => (typeof e.data === "string" ? onEvent(JSON.parse(e.data)) : playPcm(e.data));
-  ws.onclose = () => end(endedMsg());
+  let opened = false, gotStatus = false;
+  ws.addEventListener("message", () => { gotStatus = true; });
+  ws.onopen = () => { opened = true; };
+  ws.onclose = () => end(opened && gotStatus ? endedMsg() : "Couldn't connect to the video assistant. Please check your internet and try again.");
 }
 
 function onEvent(m) {
@@ -157,6 +160,8 @@ function onEvent(m) {
     $("sub").textContent = m.item || "Live";
     startMic();
     frameTimer = setInterval(sendFrame, 1000); // Gemini Live processes ~1 frame/s
+  } else if (m.type === "status" && m.state === "error") {
+    end(m.message || "Something went wrong starting the call. Please try again.");
   } else if (m.type === "status" && m.state === "expired") {
     end("This link has expired. Type 'video' in your Jugaad Fixer chat for a new one, or start a new call from the website.");
   } else if (m.type === "interrupted") {

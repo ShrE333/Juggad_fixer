@@ -37,6 +37,8 @@ def test_webhook_drops_other_chats_before_any_processing(monkeypatch):
         handled.append(payload["id"])
 
     monkeypatch.setattr(wa, "_handle_message", fake_handle)
+    # This test is about the privacy filter, not auth: ignore any WEBHOOK_SECRET in a local .env.
+    monkeypatch.setattr(wa.get_settings(), "webhook_secret", "")
     from app.main import app
 
     c = TestClient(app)
