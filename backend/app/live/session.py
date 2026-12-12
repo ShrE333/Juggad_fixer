@@ -33,6 +33,7 @@ from app.agent.triage import ACCESS, ENERGY_DANGER_DEPTH, HAZARDS, SKILL
 from app.ai import gemini, llm
 from app.config import get_settings
 from app.knowledge import get_device, get_fault, load_kb
+from app.live.watcher import CameraWatcher, nudge_text
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -203,6 +204,17 @@ class LiveCall:
         self.case = case
         self.transcript: list[tuple[str, str]] = []
         self._partial = {"user": "", "agent": ""}
+        self.session = None
+        self.latest_frame: bytes | None = None
+        s = get_settings()
+        self.watcher = CameraWatcher(
+            get_frame=lambda: self.latest_frame, nudge=self._nudge,
+            interval_s=s.live_watch_interval_seconds, max_s=s.live_watch_max_seconds,
+        ) if s.live_camera_watch else None
+
+    async def _nudge(self, seen: str) -> None:
+        if self.session is not None:
+            await self.session.send_realtime_input(text=nudge_text(seen))
 
     def _config(self, model: str) -> dict:
         s = get_settings()
@@ -229,6 +241,7 @@ class LiveCall:
         model = await gemini.live_model()
         log.info("starting live call %s on %s", self.case.chat_id, model)
         async with gemini.client().aio.live.connect(model=model, config=self._config(model)) as session:
+            self.session = session
             from app.channels.waha import session_of
 
             await self.ws.send_json({
@@ -259,7 +272,9 @@ class LiveCall:
                 continue
             data = json.loads(msg.get("text") or "{}")
             if data.get("type") == "frame":
-                await session.send_realtime_input(video=types.Blob(data=base64.b64decode(data["data"]), mime_type="image/jpeg"))
+                frame = base64.b64decode(data["data"])
+                self.latest_frame = frame
+                await session.send_realtime_input(video=types.Blob(data=frame, mime_type="image/jpeg"))
             elif data.get("type") == "text":
                 await session.send_realtime_input(text=data["text"])
             elif data.get("type") == "end":
@@ -269,17 +284,24 @@ class LiveCall:
         while True:
             async for resp in session.receive():
                 if resp.data:
+                    if self.watcher:
+                        self.watcher.on_agent_speaking()
                     await self.ws.send_bytes(resp.data)
                 sc = resp.server_content
                 if sc:
                     if sc.interrupted:
                         await self.ws.send_json({"type": "interrupted"})
                     if sc.input_transcription and sc.input_transcription.text:
+                        if self.watcher:
+                            self.watcher.on_user_speech()
                         await self._caption("user", sc.input_transcription.text)
                     if sc.output_transcription and sc.output_transcription.text:
                         await self._caption("agent", sc.output_transcription.text)
                     if sc.turn_complete:
+                        said = self._partial["agent"]
                         self._flush()
+                        if self.watcher:
+                            self.watcher.on_agent_turn_complete(said)
                 if resp.tool_call:
                     responses = [
                         types.FunctionResponse(id=fc.id, name=fc.name, response=await self._tool(fc.name, dict(fc.args or {})))
@@ -383,6 +405,9 @@ class LiveCall:
     async def finish(self) -> None:
         """Persist the call into the case and send a summary to WhatsApp."""
         from app.channels.waha import notify, session_of
+
+        if self.watcher:
+            self.watcher.cancel()
 
         self._flush()
         if not self.transcript:

@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     diagnosis_confidence_threshold: float = 0.75
     max_diagnostic_questions: int = 4
     live_link_ttl_minutes: int = 30
+    # Camera watcher: the live agent continues on its own once the user does what it asked on camera.
+    live_camera_watch: bool = True
+    live_watch_interval_seconds: float = 1.2
+    live_watch_max_seconds: float = 20.0
     # Self-chat mode: the bot sleeps until the user types the wake word, and dozes off after this.
     active_timeout_minutes: int = 120
 

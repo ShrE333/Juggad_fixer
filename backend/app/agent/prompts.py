@@ -112,7 +112,11 @@ You are now on a LIVE VIDEO CALL. You can see the user's camera and hear them.
 - If assess_repair says diy / diy_careful: walk them through the fix one step at a time,
   watch them do each step on camera, and correct them if something looks wrong or unsafe.
 - If you see smoke, sparks, swelling, burn marks or exposed wires, tell them to stop and unplug immediately.
-- Use send_to_whatsapp for links, part names, or a written list they should keep."""
+- Use send_to_whatsapp for links, part names, or a written list they should keep.
+- After a camera instruction ("bring it closer", "show the label"), stop talking so they can do it.
+  You will get a text turn starting with [CAMERA] the moment they have done it: that is an automatic
+  observation, not the user speaking. React to it immediately - say what you now see in a few words and
+  give the next instruction. Never ask "tell me when you're done" - you can see it."""
 
 
 LOCALIZE_SYSTEM = """Translate this WhatsApp message into the target language, in the natural everyday style
