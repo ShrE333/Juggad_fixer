@@ -33,7 +33,7 @@ from app.agent.triage import ACCESS, ENERGY_DANGER_DEPTH, HAZARDS, SKILL
 from app.ai import gemini, llm
 from app.config import get_settings
 from app.knowledge import get_device, get_fault, load_kb
-from app.live.watcher import CameraWatcher, nudge_text
+from app.live.watcher import LOOK_TEXT, CameraWatcher, nudge_text
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -208,13 +208,18 @@ class LiveCall:
         self.latest_frame: bytes | None = None
         s = get_settings()
         self.watcher = CameraWatcher(
-            get_frame=lambda: self.latest_frame, nudge=self._nudge,
+            get_frame=lambda: self.latest_frame, nudge=self._nudge, look=self._look,
             interval_s=s.live_watch_interval_seconds, max_s=s.live_watch_max_seconds,
+            timeout_s=s.live_watch_timeout_seconds, fallback_s=s.live_watch_fallback_seconds,
         ) if s.live_camera_watch else None
 
     async def _nudge(self, seen: str) -> None:
         if self.session is not None:
             await self.session.send_realtime_input(text=nudge_text(seen))
+
+    async def _look(self) -> None:
+        if self.session is not None:
+            await self.session.send_realtime_input(text=LOOK_TEXT)
 
     def _config(self, model: str) -> dict:
         s = get_settings()

@@ -70,6 +70,48 @@ async def text_model() -> str:
                           exclude=("tts", "image", "audio", "embedding", "live", "robotics", "computer-use", "lite"))
 
 
+async def watch_models() -> list[str]:
+    """Candidate models for the live camera check, fastest first (configured one wins)."""
+    if "watch" in _resolved:
+        return _resolved["watch"].split(",")
+    configured = get_settings().gemini_watch_model
+    try:
+        supported = await _models_supporting("generateContent")
+    except Exception as e:
+        log.warning("Could not list Gemini models for the camera watcher (%s)", e)
+        return [m for m in (configured, get_settings().gemini_model) if m]
+    skip = ("tts", "image", "audio", "embedding", "live", "robotics", "computer-use", "pro", "preview-tts")
+    usable = sorted((n for n in supported if not any(x in n for x in skip)), reverse=True)
+    ranked = [n for n in usable if "flash-lite" in n] + [n for n in usable if "flash" in n and "lite" not in n]
+    out = list(dict.fromkeys(([configured] if configured in supported else []) + ranked))[:4] or [await text_model()]
+    log.info("camera watcher models: %s", ", ".join(out))
+    _resolved["watch"] = ",".join(out)
+    return out
+
+
+async def quick_json(system: str, prompt: str, images: list[tuple[bytes, str]], model: str, timeout_s: float) -> dict:
+    """One fast JSON call: hard timeout, no hidden retries (the default backoff made checks take ~12 s)."""
+    parts: list = [types.Part.from_bytes(data=b, mime_type=m) for b, m in images]
+    parts.append(prompt)
+
+    def cfg(no_thinking: bool) -> types.GenerateContentConfig:
+        return types.GenerateContentConfig(
+            system_instruction=system,
+            temperature=0.0,
+            response_mime_type="application/json",
+            http_options=types.HttpOptions(timeout=int(timeout_s * 1000), retry_options=types.HttpRetryOptions(attempts=1)),
+            **({"thinking_config": types.ThinkingConfig(thinking_budget=0)} if no_thinking else {}),
+        )
+
+    try:
+        resp = await client().aio.models.generate_content(model=model, contents=parts, config=cfg(True))
+    except Exception as e:
+        if "thinking" not in str(e).lower():
+            raise
+        resp = await client().aio.models.generate_content(model=model, contents=parts, config=cfg(False))
+    return parse_json(resp.text or "{}")
+
+
 async def generate_json(
     system: str, prompt: str, images: list[tuple[bytes, str]] | None = None, temperature: float = 0.2
 ) -> dict:
