@@ -29,6 +29,8 @@ BREAKER_SECONDS = 300
 _MAX_BYTES = 3_500_000
 _MAX_SIDE = 4096
 _FORMATS = {"image/jpeg": "jpeg", "image/jpg": "jpeg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
+_VIDEO_FORMATS = {"video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm",
+                  "video/x-matroska": "mkv", "video/3gpp": "three_gp", "video/x-flv": "flv", "video/mpeg": "mpeg"}
 _NEGATIVE = "text, letters, watermark, blurry, distorted hands, gore"
 _breaker_until = 0.0
 
@@ -77,15 +79,21 @@ def _prepare_image(data: bytes, mime: str) -> tuple[bytes, str]:
     return buf.getvalue(), "jpeg"
 
 
-def _request(system: str, prompt: str, images, temperature: float, fast: bool, suffix: str) -> dict:
+def _request(system: str, prompt: str, images, temperature: float, fast: bool, suffix: str, video=None) -> dict:
     s = get_settings()
     content: list[dict] = []
     for data, mime in images or []:
         b, f = _prepare_image(data, mime)
         content.append({"image": {"format": f, "source": {"bytes": b}}})
+    if video:
+        data, mime = video
+        fmt = _VIDEO_FORMATS.get((mime or "").split(";")[0].strip().lower(), "mp4")
+        content.append({"video": {"format": fmt, "source": {"bytes": data}}})
     content.append({"text": prompt})
+    # Claude models on Bedrock reject video blocks; Amazon Nova accepts them.
+    model = (s.bedrock_video_model or s.bedrock_model) if video else (s.bedrock_fast_model if fast else s.bedrock_model)
     return {
-        "modelId": s.bedrock_fast_model if fast else s.bedrock_model,
+        "modelId": model,
         "messages": [{"role": "user", "content": content}],
         "system": [{"text": system + suffix}],
         "inferenceConfig": {"temperature": temperature, "maxTokens": 4096},

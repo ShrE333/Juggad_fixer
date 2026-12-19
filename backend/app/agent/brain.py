@@ -20,7 +20,7 @@ from app.agent.case import Case, DeviceInfo, Hypothesis, Stage
 from app.agent.triage import HAZARDS, Tier, TriageInput, Verdict
 from app.ai import llm
 from app.config import get_settings
-from app.knowledge import get_device, get_fault
+from app.knowledge import get_device, get_fault, rag
 from app.store import MemoryStore
 
 log = logging.getLogger(__name__)
@@ -75,19 +75,24 @@ class Agent:
 
     # ------------------------------------------------------------------ entry
     async def handle_message(
-        self, chat_id: str, text: str, image: tuple[bytes, str] | None = None
+        self, chat_id: str, text: str, image: tuple[bytes, str] | None = None,
+        video: tuple[bytes, str] | None = None,
     ) -> tuple[list[str], Case]:
-        """One inbound message from anyone. Each chat_id is its own conversation."""
+        """One inbound message from anyone. Each chat_id is its own conversation.
+
+        A video arrives with `image` = one keyframe, so the frame is stored like a photo (the PDF guide uses it).
+        """
         timeout = get_settings().active_timeout_minutes * 60
         now = time.time()
         async with self.lock(chat_id):
             case = await self.store.get_case(chat_id)
             t = _norm(text)
             t = _DIGITS.get(t, t)
-            cmd = None if image else self._number_command(case, t)
-            is_reset = (t in RESET or cmd == "new") and not image
+            media = bool(image or video)
+            cmd = None if media else self._number_command(case, t)
+            is_reset = (t in RESET or cmd == "new") and not media
             stale = bool(case.last_active_at) and now - case.last_active_at > timeout
-            fresh = (not case.history) or stale or is_reset or (case.stage == Stage.DONE and bool(image))
+            fresh = (not case.history) or stale or is_reset or (case.stage == Stage.DONE and media)
             if fresh:
                 case = Case(chat_id=chat_id, language=case.language, reply_in_voice=case.reply_in_voice)
             case.active, case.last_active_at = True, now
@@ -97,7 +102,9 @@ class Agent:
             else:
                 if image:
                     case.image_keys.append(await self.store.put_media(chat_id, image[0], image[1]))
-                replies = await self._route(case, text or "", image, t, cmd)
+                if video:
+                    await self.store.put_media(chat_id, video[0], video[1], ".mp4")
+                replies = await self._route(case, text or "", image, t, cmd, video)
             await self.store.save_case(case)
             start_guide = chat_id in self._guide_wanted
             self._guide_wanted.discard(chat_id)
@@ -106,8 +113,10 @@ class Agent:
             self._spawn(self._deliver_guide(chat_id))
         return replies, case
 
-    async def handle(self, chat_id: str, text: str, image: tuple[bytes, str] | None = None) -> tuple[list[str], Case]:
-        return await self.handle_message(chat_id, text, image)
+    async def handle(
+        self, chat_id: str, text: str, image: tuple[bytes, str] | None = None, video: tuple[bytes, str] | None = None
+    ) -> tuple[list[str], Case]:
+        return await self.handle_message(chat_id, text, image, video)
 
     @staticmethod
     def _number_command(case: Case, t: str) -> str | None:
@@ -126,12 +135,16 @@ class Agent:
         i = int(t) - 1
         return table[i] if i < len(table) else None
 
-    async def _route(self, case: Case, text: str, image: tuple[bytes, str] | None, t: str, cmd: str | None) -> list[str]:
+    async def _route(
+        self, case: Case, text: str, image: tuple[bytes, str] | None, t: str, cmd: str | None,
+        video: tuple[bytes, str] | None = None,
+    ) -> list[str]:
+        media = bool(image or video)
         is_diy = bool(case.verdict) and case.verdict["tier"] in ("diy", "diy_careful")
-        if not image and t in GREET and not any(x.role == "user" for x in case.history):
+        if not media and t in GREET and not any(x.role == "user" for x in case.history):
             case.add_turn("agent", WELCOME)
             return [await self.localize(WELCOME, case)]
-        if cmd is None and not image:
+        if cmd is None and not media:
             if t in LIVE:
                 cmd = "live"
             elif t in GUIDE:
@@ -153,18 +166,21 @@ class Agent:
         if cmd == "broken":
             return await self.still_broken(case)
         if case.stage == Stage.GUIDING:
-            return await self.guide_assist(case, text, image)
-        return await self.diagnose(case, text, image)
+            return await self.guide_assist(case, text, image, video)
+        return await self.diagnose(case, text, image, video)
 
     # -------------------------------------------------------------- diagnose
-    async def diagnose(self, case: Case, text: str, image: tuple[bytes, str] | None) -> list[str]:
+    async def diagnose(
+        self, case: Case, text: str, image: tuple[bytes, str] | None, video: tuple[bytes, str] | None = None
+    ) -> list[str]:
         out = await llm.generate_json(
             prompts.diagnose_system(case.device.kb_device),
-            prompts.diagnose_prompt(case.summary(), self._history(case), text, bool(image)),
+            prompts.diagnose_prompt(case.summary(), self._history(case), text, bool(image), bool(video)),
             [image] if image else None,
+            **_video_kw(video),
         )
         merge_diagnosis(case, out)
-        case.add_turn("user", text or "[photo]")
+        case.add_turn("user", text or ("[video]" if video else "[photo]"))
 
         s = get_settings()
         danger_now = any(HAZARDS[h][0] == Tier.STOP for h in case.hazards if h in HAZARDS)
@@ -224,12 +240,18 @@ class Agent:
         if fault and fault.steps and case.language.startswith("en"):
             return list(fault.steps)
         v = case.verdict or {}
+        passages = await rag.retrieve(rag.query_for(case))  # [] when no Knowledge Base is configured
+        manuals = (
+            "\nRepair manual excerpts (follow them where they match THIS item and fault, but never go deeper "
+            f"than access depth '{case.fault_attrs.get('access') or 'external'}' - skip deeper steps):\n"
+            f"{rag.context_block(passages)}\n" if passages else ""
+        )
         out = await llm.generate_json(
             prompts.STEPS_SYSTEM,
             f"User language: {case.language}\nItem: {case.device.item}\nFault: {v.get('fault_label')}\n"
             f"Triage verdict: {v.get('tier')}; safety notes: {v.get('safety_notes')}\n"
-            f"Curated steps (translate/adapt faithfully if present): {list(fault.steps) if fault else 'none'}\n\n"
-            f"Case:\n{case.summary()}",
+            f"Curated steps (translate/adapt faithfully if present): {list(fault.steps) if fault else 'none'}\n"
+            f"{manuals}\nCase:\n{case.summary()}",
         )
         return [s for s in out.get("steps", []) if isinstance(s, str)] or ["Unplug / switch it off and make it safe before starting."]
 
@@ -245,14 +267,17 @@ class Agent:
             return [await self.localize(msg, case)]
         return [self._step_message(case)]
 
-    async def guide_assist(self, case: Case, text: str, image: tuple[bytes, str] | None) -> list[str]:
+    async def guide_assist(
+        self, case: Case, text: str, image: tuple[bytes, str] | None, video: tuple[bytes, str] | None = None
+    ) -> list[str]:
         out = await llm.generate_json(
             prompts.GUIDE_SYSTEM,
             f"Case:\n{case.summary()}\n\nCurrent step: {self._step_message(case)}\n\n"
-            f"User says{' (photo attached)' if image else ''}: {text or '(no text)'}",
+            f"User says{' (video attached)' if video else ' (photo attached)' if image else ''}: {text or '(no text)'}",
             [image] if image else None,
+            **_video_kw(video),
         )
-        case.add_turn("user", text or "[photo]")
+        case.add_turn("user", text or ("[video]" if video else "[photo]"))
         new_hazards = [h for h in out.get("hazards", []) if h in HAZARDS and h not in case.hazards]
         if new_hazards:  # something dangerous appeared mid-repair -> re-triage
             case.hazards += new_hazards
@@ -407,6 +432,11 @@ class Agent:
 
 
 # ----------------------------------------------------------------- helpers
+def _video_kw(video: tuple[bytes, str] | None) -> dict:
+    """Only pass video= when there is one, so 3-arg llm.generate_json stand-ins keep working."""
+    return {"video": video} if video else {}
+
+
 def _norm(text: str | None) -> str:
     return (text or "").strip().lower().rstrip("!.")
 

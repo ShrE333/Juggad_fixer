@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 
+from app.ai import media as media_tools
 from app.ai import voice
 from app.config import get_settings
 
@@ -33,7 +34,9 @@ FLOOD_LIMIT, FLOOD_WINDOW_S = 15, 60.0
 WEBHOOK_EVENTS = ["message", "session.status"]
 USER_SUFFIXES = ("@c.us", "@lid", "@s.whatsapp.net")
 
-HINT_MEDIA = "📸 Please send a *photo* of the problem, or describe it in a message or voice note."
+HINT_MEDIA = "📸 Please send a *photo* or a short *video* of the problem, or describe it in a message or voice note."
+HINT_VIDEO_FAIL = "🎥 I couldn't open that video. Please send a shorter clip (under a minute), or a *photo* instead."
+MAX_VIDEO_DOWNLOAD = 64 * 1024 * 1024
 HINT_AUDIO_FAIL = "🎧 Sorry, I couldn't hear that clearly. Please type it, or try the voice note again."
 SORRY = "😅 Sorry, something went wrong on my side. Please send that again."
 
@@ -270,6 +273,37 @@ async def _say(session: str, chat_id: str, text: str) -> None:
     await waha.send_text(session, chat_id, text)
 
 
+async def _keep_typing(session: str, chat_id: str) -> None:
+    """Video analysis takes a while; WhatsApp's typing indicator expires after ~10 s."""
+    while True:
+        await asyncio.sleep(8)
+        await waha.typing(session, chat_id, True)
+
+
+async def _prepare_video(data: bytes, mime: str) -> tuple[tuple[bytes, str], tuple[bytes, str], str]:
+    """(video, keyframe as a photo, spoken transcript). Raises RuntimeError when the clip is unusable."""
+    video = await media_tools.normalize_video(data, mime)
+    frame_task = asyncio.create_task(media_tools.extract_frame(video[0]))
+
+    async def spoken() -> str:
+        try:
+            audio = await media_tools.extract_audio(data)  # soundtrack comes from the original (the copy is silent)
+            if not audio:
+                return ""
+            return ((await voice.transcribe(audio, "audio/ogg"))[0] or "").strip()
+        except Exception as e:
+            log.warning("video soundtrack not transcribed: %s", e)
+            return ""
+
+    try:
+        transcript = await spoken()
+        frame = (await frame_task, "image/jpeg")
+    except BaseException:
+        frame_task.cancel()
+        raise
+    return video, frame, transcript
+
+
 async def _handle_message(session: str, payload: dict) -> None:
     from app.runtime import agent
 
@@ -280,7 +314,8 @@ async def _handle_message(session: str, payload: dict) -> None:
     mime: str = (media.get("mimetype") or "").split(";")[0].strip().lower()
     has_media = bool(payload.get("hasMedia") and media.get("url"))
     kind = payload.get("type") or ""
-    image, was_voice = None, False
+    image, video, was_voice = None, None, False
+    typing_task: asyncio.Task | None = None
 
     try:
         await waha.send_seen(session, chat_id)
@@ -301,7 +336,20 @@ async def _handle_message(session: str, payload: dict) -> None:
                     return
                 text = f"{text}\n{transcript}".strip()
                 was_voice = True
-            else:  # video, sticker, document, ...
+            elif mime.startswith("video/") or kind == "video":
+                typing_task = asyncio.create_task(_keep_typing(session, chat_id))
+                try:
+                    data = await waha.download(media["url"])
+                    if len(data) > MAX_VIDEO_DOWNLOAD:
+                        raise RuntimeError("video too large")
+                    video, image, transcript = await _prepare_video(data, mime or "video/mp4")
+                except Exception as e:
+                    log.warning("video unusable: %s", e)
+                    await _say(session, chat_id, HINT_VIDEO_FAIL)
+                    return
+                if transcript:
+                    text = f"{text}\n[spoken in video] {transcript}".strip()
+            else:  # sticker, document, ...
                 await _say(session, chat_id, HINT_MEDIA)
                 return
         elif not text.strip():
@@ -309,7 +357,7 @@ async def _handle_message(session: str, payload: dict) -> None:
                 await _say(session, chat_id, HINT_MEDIA)
             return
 
-        replies, case = await agent.handle_message(key, text, image)
+        replies, case = await agent.handle_message(key, text, image, video=video)
         if not case:
             return
 
@@ -334,6 +382,8 @@ async def _handle_message(session: str, payload: dict) -> None:
         except Exception:
             pass
     finally:
+        if typing_task:
+            typing_task.cancel()
         try:
             await waha.typing(session, chat_id, False)
         except Exception:

@@ -68,15 +68,22 @@ Fault details for the current item:
 {fault_catalog(kb_device)}"""
 
 
-def diagnose_prompt(case_summary: str, history: str, message: str, has_image: bool) -> str:
+def diagnose_prompt(case_summary: str, history: str, message: str, has_image: bool, has_video: bool = False) -> str:
+    attach = " (with a video attached; a still frame of it is also attached as a photo)" if has_video else (
+        " (with photo attached)" if has_image else "")
+    video_note = (
+        "\nA VIDEO is attached. Watch the motion and behaviour (wobble, grinding, sparks, smoke, leaks, "
+        "not spinning, blinking error lights), read any '[spoken in video]' transcript in the message, "
+        "and add what you see and hear to new_observations.\n" if has_video else "")
     return f"""CASE SO FAR:
 {case_summary}
 
 RECENT CHAT:
 {history}
 
-NEW MESSAGE FROM USER{' (with photo attached)' if has_image else ''}:
-{message or '(no text)'}"""
+NEW MESSAGE FROM USER{attach}:
+{message or '(no text)'}
+{video_note}"""
 
 
 STEPS_SYSTEM = f"""{PERSONA}

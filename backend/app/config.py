@@ -31,6 +31,17 @@ class Settings(BaseSettings):
     # Amazon Nova Canvas (image generation) isn't in every region - us-east-1 has it.
     bedrock_image_region: str = "us-east-1"
     bedrock_image_model: str = "amazon.nova-canvas-v1:0"
+    # Which LLM goes first for diagnosis/text: "bedrock" or "gemini". The other is the automatic fallback.
+    llm_primary: str = "bedrock"
+    # Video diagnosis needs a video-capable Bedrock model (Amazon Nova). Empty = bedrock_model.
+    bedrock_video_model: str = ""
+    video_max_seconds: int = 60            # longer clips are trimmed before analysis
+    # Bedrock Knowledge Base with repair manuals (iFixit guides, manufacturer PDFs) for grounded guides.
+    kb_id: str = ""                        # empty = no retrieval
+    kb_region: str = ""                    # empty = bedrock_region_name
+    kb_results: int = 5
+    kb_min_score: float = 0.35             # drop weakly-related passages
+    kb_s3_prefix: str = "kb/"              # where scripts/ingest_kb.py uploads documents in s3_bucket
     # Voice notes: "aws" = Amazon Transcribe (STT) + Amazon Polly (TTS), "sarvam" = Sarvam AI.
     # The other provider is used as a fallback when its key/config is present.
     voice_provider: str = "aws"

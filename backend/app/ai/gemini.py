@@ -71,9 +71,12 @@ async def text_model() -> str:
 
 
 async def generate_json(
-    system: str, prompt: str, images: list[tuple[bytes, str]] | None = None, temperature: float = 0.2
+    system: str, prompt: str, images: list[tuple[bytes, str]] | None = None, temperature: float = 0.2,
+    video: tuple[bytes, str] | None = None,
 ) -> dict:
     parts: list = [types.Part.from_bytes(data=b, mime_type=m) for b, m in (images or [])]
+    if video:  # inline video works up to ~20 MB; media.normalize_video keeps clips under that
+        parts.append(types.Part.from_bytes(data=video[0], mime_type=video[1]))
     parts.append(prompt)
     resp = await client().aio.models.generate_content(
         model=await text_model(),

@@ -1,7 +1,8 @@
 """Model routing.
 
-Amazon Bedrock first (Converse API: vision + text). If Bedrock is unavailable or errors, fall back
-to Groq (text-only, fast) and then Gemini (supports images). The last error is re-raised if all fail.
+settings.llm_primary picks the first provider: "bedrock" (default) = Bedrock -> Groq -> Gemini,
+"gemini" = Gemini -> Bedrock -> Groq. Groq is text-only, so it is skipped for images and video.
+Providers that aren't configured are skipped; the last error is re-raised if all fail.
 """
 
 from __future__ import annotations
@@ -14,42 +15,53 @@ from app.config import get_settings
 log = logging.getLogger(__name__)
 
 
-async def generate_json(system: str, prompt: str, images: list[tuple[bytes, str]] | None = None) -> dict:
+def _order(multimodal: bool) -> list[str]:
     s = get_settings()
+    names = ["gemini", "bedrock", "groq"] if s.llm_primary == "gemini" else ["bedrock", "groq", "gemini"]
+    ok = {
+        "bedrock": bedrock.available(),
+        "gemini": bool(s.gemini_api_key),
+        "groq": bool(s.groq_api_key) and not multimodal,
+    }
+    return [n for n in names if ok[n]]
+
+
+async def _first(calls: dict, order: list[str]):
     last: Exception | None = None
-    if bedrock.available():
+    for i, name in enumerate(order):
         try:
-            return await bedrock.converse_json(system, prompt, images)
+            out = await calls[name]()
+            log.debug("llm served by %s", name)
+            return out
         except Exception as e:
-            log.warning("bedrock failed, falling back: %s", e)
+            nxt = order[i + 1] if i + 1 < len(order) else "nothing"
+            log.warning("%s failed, falling back to %s: %s", name, nxt, e)
             last = e
-    if not images and s.groq_api_key:
-        try:
-            return await groq.generate_json(system, prompt)
-        except Exception as e:
-            log.warning("groq failed, falling back to gemini: %s", e)
-            last = e
-    if s.gemini_api_key:
-        return await gemini.generate_json(system, prompt, images)
     raise last or RuntimeError("no LLM provider available")
+
+
+async def generate_json(
+    system: str, prompt: str, images: list[tuple[bytes, str]] | None = None,
+    video: tuple[bytes, str] | None = None,
+) -> dict:
+    calls = {
+        "bedrock": lambda: bedrock.converse_json(system, prompt, images, video=video) if video
+        else bedrock.converse_json(system, prompt, images),
+        "groq": lambda: groq.generate_json(system, prompt),
+        "gemini": lambda: gemini.generate_json(system, prompt, images, video=video) if video
+        else gemini.generate_json(system, prompt, images),
+    }
+    return await _first(calls, _order(bool(images or video)))
 
 
 async def generate_text(system: str, prompt: str) -> str:
-    s = get_settings()
-    last: Exception | None = None
-    if bedrock.available():
-        try:
-            return await bedrock.converse_text(system, prompt, fast=True)
-        except Exception as e:
-            log.warning("bedrock failed, falling back: %s", e)
-            last = e
-    if s.groq_api_key:
-        try:
-            return await groq.generate_text(system, prompt)
-        except Exception as e:
-            log.warning("groq failed, falling back to gemini: %s", e)
-            last = e
-    if s.gemini_api_key:
+    async def gem() -> str:
         out = await gemini.generate_json(system + '\nReturn JSON: {"text": "..."}', prompt)
         return out.get("text", "")
-    raise last or RuntimeError("no LLM provider available")
+
+    calls = {
+        "bedrock": lambda: bedrock.converse_text(system, prompt, fast=True),
+        "groq": lambda: groq.generate_text(system, prompt),
+        "gemini": gem,
+    }
+    return await _first(calls, _order(False))

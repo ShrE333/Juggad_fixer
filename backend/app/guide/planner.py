@@ -13,7 +13,7 @@ from app.agent.case import Case
 from app.agent.prompts import PERSONA
 from app.ai import llm
 from app.config import get_settings
-from app.knowledge import get_fault
+from app.knowledge import get_fault, rag
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +26,8 @@ LABEL_DEFAULTS = {
     "call_expert_if": "Stop and call an expert if",
     "simulated": "AI-generated simulation",
     "your_photo": "Your photo",
+    "sources": "Sources",
+    "based_on_manuals": "Based on real repair manuals",
     "footer": "Jugaad Fixer · Illustrations are AI-generated simulations, not photos of your item.",
 }
 
@@ -51,6 +53,7 @@ class Plan:
     test: str = ""
     call_expert_if: list[str] = field(default_factory=list)
     caption: str = ""
+    sources: list[dict] = field(default_factory=list)   # title, url, source, license (cited passages only)
     labels: dict[str, str] = field(default_factory=lambda: dict(LABEL_DEFAULTS))
 
 
@@ -64,7 +67,20 @@ def _strs(v, n: int = 12) -> list[str]:
     return [t for t in (_s(x, 300) for x in v[:n]) if t] if isinstance(v, list) else []
 
 
-def clean_plan(raw: object, item: str, max_steps: int) -> Plan | None:
+def cited_sources(raw: object, passages: list[rag.Passage]) -> list[dict]:
+    """Only passages the model actually cited (1-based numbers); never invent or pad citations."""
+    if not isinstance(raw, list):
+        return []
+    out, seen = [], set()
+    for n in raw:
+        if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(passages) and n not in seen:
+            seen.add(n)
+            p = passages[n - 1]
+            out.append({"title": p.title, "url": p.source_url, "source": p.source, "license": p.license})
+    return out
+
+
+def clean_plan(raw: object, item: str, max_steps: int, passages: list[rag.Passage] | None = None) -> Plan | None:
     """Coerce LLM JSON into a Plan; None when there is no usable step list."""
     if not isinstance(raw, dict):
         return None
@@ -93,6 +109,7 @@ def clean_plan(raw: object, item: str, max_steps: int) -> Plan | None:
         tools=_strs(raw.get("tools")), parts=_strs(raw.get("parts")), safety=_strs(raw.get("safety")),
         steps=steps[:max_steps], test=_s(raw.get("test")), call_expert_if=_strs(raw.get("call_expert_if")),
         caption=_s(raw.get("caption"), 200), labels=labels,
+        sources=cited_sources(raw.get("sources_used"), passages or []),
     )
 
 
@@ -110,10 +127,21 @@ def fallback_plan(case: Case, item: str, max_steps: int) -> Plan:
                 steps=steps, caption=f"Jugaad Fixer repair guide: {item}")
 
 
-def _prompt(case: Case, item: str, max_steps: int, has_photo: bool) -> tuple[str, str]:
+def _prompt(case: Case, item: str, max_steps: int, has_photo: bool,
+            passages: list[rag.Passage] | None = None) -> tuple[str, str]:
     v = case.verdict or {}
     fault = get_fault(case.device.kb_device, case.kb_fault)
     curated = "\n".join(f"{i}. {s}" for i, s in enumerate(fault.steps if fault else (), 1)) or "(none - write your own)"
+    access = case.fault_attrs.get("access") or "external"
+    manual_rules = f"""
+REAL REPAIR MANUAL EXCERPTS are given below as [1], [2], ... Rules for using them:
+- Prefer their steps when they match THIS item and THIS fault; ignore passages about other products or faults.
+- Adapt to the user's tools and language.
+- The triage access depth is "{access}". NEVER include a step that goes deeper than that (opening casings, touching
+  mains wiring, removing or handling batteries when the depth is external/user_serviceable). Put such manual steps
+  under "call_expert_if" instead.
+- Never contradict the curated steps or the triage safety notes.
+- Set "sources_used" to the numbers of the passages you actually used; [] if none. Do not cite what you did not use.""" if passages else ""
     careful = "This is DIY-with-care: add precautions to the steps." if v.get("tier") == "diy_careful" \
         else "This is a simple DIY fix."
     system = f"""{PERSONA}
@@ -121,7 +149,7 @@ def _prompt(case: Case, item: str, max_steps: int, has_photo: bool) -> tuple[str
 YOUR JOB NOW: write an illustrated PDF repair guide. The safety decision is ALREADY MADE by the triage engine
 (tier: {v.get('tier')}); stay inside it. Never add risky steps (opening mains-powered sealed parts, gas, live wiring,
 anything not in the curated steps/safety notes). {careful}
-If curated steps exist, adapt them faithfully (clearer wording, split/merge at most) - do not invent new risky ones.
+If curated steps exist, adapt them faithfully (clearer wording, split/merge at most) - do not invent new risky ones.{manual_rules}
 
 Return ONLY JSON:
 {{"title": "...", "summary": "1-2 sentences", "difficulty": "Easy|Medium", "time_minutes": 15,
@@ -131,7 +159,9 @@ Return ONLY JSON:
  "test": "how to safely test the repair", "call_expert_if": ["..."], "caption": "one-line WhatsApp caption",
  "labels": {{"tools": "..", "parts": "..", "safety": "..", "step": "..", "test": "..", "call_expert_if": "..",
             "simulated": "AI-generated simulation", "your_photo": "Your photo",
+            "sources": "Sources", "based_on_manuals": "Based on real repair manuals",
             "footer": "Jugaad Fixer · Illustrations are AI-generated simulations, not photos of your item."}}}}
+ plus "sources_used": [numbers of the manual passages you actually used, [] if none]
 
 Rules:
 - 3 to {max_steps} steps. Step 1 makes it safe (unplug / switch off / close the valve). The last step is a safe test.
@@ -149,15 +179,18 @@ Curated steps:
 {curated}
 {'The latest user photo is attached; describe the real item in image_prompts.' if has_photo else ''}
 Item: {item}"""
+    if passages:
+        prompt += "\n\nREPAIR MANUAL EXCERPTS:\n" + rag.context_block(passages)
     return system, prompt
 
 
 async def make_plan(case: Case, item: str, photo: tuple[bytes, str] | None) -> Plan:
     max_steps = max(3, get_settings().guide_max_steps)
-    system, prompt = _prompt(case, item, max_steps, photo is not None)
+    passages = await rag.retrieve(rag.query_for(case))
+    system, prompt = _prompt(case, item, max_steps, photo is not None, passages)
     try:
         raw = await llm.generate_json(system, prompt, [photo] if photo else None)
-        plan = clean_plan(raw, item, max_steps)
+        plan = clean_plan(raw, item, max_steps, passages)
         if plan:
             return plan
         log.warning("guide plan JSON unusable, using fallback")

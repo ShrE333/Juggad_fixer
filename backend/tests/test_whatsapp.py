@@ -147,7 +147,7 @@ class FakeAgent:
     def lock(self, key):
         return _Lock()
 
-    async def handle_message(self, key, text, image=None):
+    async def handle_message(self, key, text, image=None, video=None):
         self.got.append((key, text, image))
         return ["ok reply"], self.case
 
@@ -205,8 +205,8 @@ def test_failed_transcription_asks_to_retry(monkeypatch):
 
 def test_unsupported_media_gets_a_hint(monkeypatch):
     agent = FakeAgent()
-    payload = {"id": "vid", "from": "9198@c.us", "hasMedia": True, "type": "video",
-               "media": {"url": "http://x/api/files/v", "mimetype": "video/mp4"}}
+    payload = {"id": "vid", "from": "9198@c.us", "hasMedia": True, "type": "document",
+               "media": {"url": "http://x/api/files/v", "mimetype": "application/pdf"}}
     calls = _run_handler(monkeypatch, payload, agent)
     assert agent.got == []
     sent = [c[2]["text"] for c in calls if c[1] == "/api/sendText"]

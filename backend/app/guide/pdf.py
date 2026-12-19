@@ -40,6 +40,9 @@ ul { margin: 4px 0 4px 18px; padding: 0; }
 .caution { background: #fff5f5; border-left: 4px solid #e03131; padding: 5px 10px; border-radius: 4px; margin-top: 8px; font-size: 10pt; }
 .final { break-inside: avoid; }
 .expert { background: #fff5f5; border-left: 5px solid #e03131; padding: 8px 14px; border-radius: 6px; margin-top: 12px; }
+.sources { break-inside: avoid; font-size: 9.5pt; color: #52606d; margin-top: 16px; }
+.sources h2 { font-size: 11pt; }
+.chips .manuals { background: #e7f5ff; color: #1864ab; }
 a { color: #1c7ed6; }
 """.replace("FONTS", FONTS)
 
@@ -65,6 +68,21 @@ def _dedupe(items: list[str]) -> list[str]:
     return out
 
 
+_SOURCE_NAMES = {"ifixit": "iFixit", "manual": "Manufacturer manual", "playbook": "Jugaad Fixer playbook"}
+
+
+def _sources(plan: Plan) -> str:
+    if not plan.sources:
+        return ""
+    items = []
+    for s in plan.sources:
+        url = s.get("url")
+        title = f'<a href="{e(url, quote=True)}">{e(s.get("title") or url)}</a>' if url else e(s.get("title") or "")
+        meta = " · ".join(e(x) for x in (_SOURCE_NAMES.get(s.get("source"), s.get("source")), s.get("license")) if x)
+        items.append(f"<li>{title}" + (f" - {meta}" if meta else "") + (f"<br>{e(url)}" if url else "") + "</li>")
+    return f'<div class="sources"><h2>{e(plan.labels["sources"])}</h2><ul>{"".join(items)}</ul></div>'
+
+
 def build_html(plan: Plan, *, lang: str, item: str, verdict: dict | None, photo: tuple[bytes, str] | None,
                cover: bytes | None, step_images: list[bytes | None]) -> str:
     """Every model/user string goes through html.escape; images are data URIs (no network at render)."""
@@ -78,6 +96,8 @@ def build_html(plan: Plan, *, lang: str, item: str, verdict: dict | None, photo:
         chips.append(f"<span>{e(plan.difficulty)}</span>")
     if plan.time_minutes:
         chips.append(f"<span>~{plan.time_minutes} min</span>")
+    if plan.sources:
+        chips.append(f'<span class="manuals">{e(L["based_on_manuals"])}</span>')
     photos = ""
     pairs = [(d, c) for d, c in ((photo[0] if photo else None, L["your_photo"]), (cover, L["simulated"])) if d]
     if pairs:
@@ -112,6 +132,7 @@ def build_html(plan: Plan, *, lang: str, item: str, verdict: dict | None, photo:
 {summary}{photos}{tools}{parts}{safety_box}
 {''.join(cards)}
 <div class="final">{final}</div>
+{_sources(plan)}
 </body></html>"""
 
 

@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.guide import build_guide
 from app.guide.pdf import build_html
 from app.guide.planner import clean_plan
+from app.knowledge import rag
 
 
 def _png() -> bytes:
@@ -144,3 +145,55 @@ def test_real_pdf_renders(fake):
         pytest.skip("WeasyPrint not usable here")
     g = asyncio.run(build_guide(_case(), (_png(), "image/png")))
     assert g.pdf and g.pdf.startswith(b"%PDF")
+
+
+def _passages():
+    return [rag.Passage("Pull the keycap straight up.", "Fix keycap", "https://ifixit.com/g/1", "ifixit", 0.9,
+                        "CC BY-NC-SA 3.0"),
+            rag.Passage("Unrelated fan text.", "Fan guide", None, "manual", 0.5)]
+
+
+def test_passages_grounding_and_cited_sources_only(monkeypatch, fake):
+    seen = {}
+    async def gj(system, prompt, images=None):
+        seen["system"], seen["prompt"] = system, prompt
+        return _raw(sources_used=[1, 1, 9, "x", True])
+    async def ret(query, k=None):
+        return _passages()
+    monkeypatch.setattr(llm, "generate_json", gj)
+    monkeypatch.setattr(rag, "retrieve", ret)
+    monkeypatch.setattr(guide_mod, "render_pdf", lambda html: _none())
+    c = _case()
+    c.fault_attrs = {"access": "external"}
+    g = asyncio.run(build_guide(c, None))
+    assert "[1] Fix keycap (ifixit)" in seen["prompt"] and "[2] Fan guide (manual)" in seen["prompt"]
+    assert 'access depth is "external"' in seen["system"] and "sources_used" in seen["system"]
+    assert g.sources == [{"title": "Fix keycap", "url": "https://ifixit.com/g/1", "source": "ifixit",
+                          "license": "CC BY-NC-SA 3.0"}]
+    assert "Based on real repair manuals" in g.caption
+
+
+def test_no_passages_unchanged(monkeypatch, fake):
+    seen = {}
+    async def gj(system, prompt, images=None):
+        seen["system"], seen["prompt"] = system, prompt
+        return _raw(sources_used=[1])
+    async def ret(query, k=None):
+        return []
+    monkeypatch.setattr(llm, "generate_json", gj)
+    monkeypatch.setattr(rag, "retrieve", ret)
+    monkeypatch.setattr(guide_mod, "render_pdf", lambda html: _none())
+    g = asyncio.run(build_guide(_case(), None))
+    assert "MANUAL EXCERPTS" not in seen["prompt"] and "MANUAL EXCERPTS" not in seen["system"]
+    assert g.sources == [] and g.caption == "cap"
+
+
+def test_sources_section_rendered_and_escaped():
+    p = clean_plan(_raw(sources_used=[1]), "kb", 7, [rag.Passage("t", "<b>Evil</b>", "https://x.io/?a=1&b=\"2", "ifixit",
+                                                              0.9, "CC BY-NC-SA")])
+    html = build_html(p, lang="en-IN", item="kb", verdict=_case().verdict, photo=None, cover=None, step_images=[])
+    assert "Sources" in html and "Based on real repair manuals" in html and "&lt;b&gt;Evil" in html
+    assert "<b>Evil" not in html and "iFixit · CC BY-NC-SA" in html and "&amp;b=" in html
+    plain = build_html(clean_plan(_raw(), "kb", 7), lang="en-IN", item="kb", verdict=None, photo=None, cover=None,
+                       step_images=[])
+    assert "Sources" not in plain

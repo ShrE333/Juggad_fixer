@@ -32,6 +32,36 @@ Output: 🟢 DIY · 🟡 DIY-carefully · 🔵 Warranty · 🔴 Expert · ⛔ St
 
 ---
 
+## Grounded in real repair manuals (Bedrock Knowledge Bases)
+
+"What if the AI invents a dangerous step?" The guide's steps are grounded in real manuals:
+
+1. **Triage decides** (deterministic code): DIY or not, and how deep the repair may go.
+2. **Retrieval:** for a DIY verdict the planner queries an **Amazon Bedrock Knowledge Base** (`app/knowledge/rag.py`) holding iFixit guides, our curated playbooks and any manufacturer PDFs you add.
+3. **Plan constrained by the verdict:** the LLM prefers matching manual steps but may never go deeper than the verdict's access depth (manual steps that open casings or touch mains/batteries become "call an expert if" notes), and never contradicts the curated playbook or safety notes.
+4. **Cited sources:** the PDF ends with a **Sources** section (title, URL, licence) listing only the passages the plan really used.
+
+No KB (`KB_ID` empty), a slow KB (6 s budget) or any error just means the guide is planned without manuals, exactly as before.
+
+iFixit guides are **CC BY-NC-SA 3.0**: non-commercial use with attribution. The PDF shows the attribution and licence; keep it that way and don't use this corpus commercially.
+
+### Knowledge Base setup
+1. Fill the corpus (needs AWS creds and `S3_BUCKET`; from a laptop with admin creds is fine):
+   `cd backend && python scripts/ingest_kb.py --playbooks --ifixit` (default list of ~25 household items, `--per-item 8`; or name items: `--ifixit keyboard "mixer grinder"`). Add manufacturer PDFs with `--manuals ./pdfs`. Use `--out DIR --dry-run` to only write the documents locally.
+2. **Bedrock console → Knowledge bases → Create knowledge base with vector store.**
+   - Data source: **Amazon S3**, bucket = `S3_BUCKET`, prefix `kb/` (the script's `KB_S3_PREFIX`). Metadata sidecars (`*.metadata.json`) are picked up automatically.
+   - Embeddings model: **Amazon Titan Text Embeddings V2**.
+   - Vector store: **Amazon S3 Vectors** (cheapest; avoid OpenSearch Serverless, which bills around the clock). Pick a region where Knowledge Bases and S3 Vectors are both available and set `KB_REGION` to it if it differs from `BEDROCK_REGION`/`AWS_REGION`.
+3. Sync: `python scripts/ingest_kb.py --playbooks --sync --kb-id <KB_ID> --data-source-id <DS_ID>` (re-run `--sync` alone after adding documents). It waits for the ingestion job and prints stats.
+4. Set `KB_ID=<KB_ID>` (and `KB_REGION`) on the API. Optional tuning: `KB_RESULTS`, `KB_MIN_SCORE`.
+
+## Videos and LLM choice
+
+- The bot understands **WhatsApp videos** (Amazon Nova video understanding). Settings: `BEDROCK_VIDEO_MODEL` (empty = `BEDROCK_MODEL`) and `VIDEO_MAX_SECONDS` (longer clips are trimmed).
+- `LLM_PRIMARY=bedrock|gemini` picks the first LLM. Gemini Flash is stronger at photo perception; Bedrock keeps everything on AWS. The other one is always the automatic fallback.
+
+---
+
 ## Architecture
 
 ```mermaid
@@ -128,6 +158,12 @@ WAHA must be able to send media: the bot uses `sendFile` (PDF guide) and `sendVo
       ]
     },
     {
+      "Sid": "KnowledgeBase",
+      "Effect": "Allow",
+      "Action": "bedrock:Retrieve",
+      "Resource": "arn:aws:bedrock:KB_REGION:ACCOUNT:knowledge-base/KB_ID"
+    },
+    {
       "Sid": "Transcribe",
       "Effect": "Allow",
       "Action": ["transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob", "transcribe:DeleteTranscriptionJob"],
@@ -150,6 +186,8 @@ WAHA must be able to send media: the bot uses `sendFile` (PDF guide) and `sendVo
 }
 ```
 
+The ingestion script additionally needs `bedrock:StartIngestionJob`, `bedrock:GetIngestionJob` (on the knowledge base) and `s3:PutObject` on `BUCKET/kb/*`; run it from a laptop with admin credentials rather than widening the instance role.
+
 Transcribe reads the voice note from (and writes its transcript to) `BUCKET/transcribe/` using the caller's permissions, so the S3 statement above is enough. No bucket policy is needed.
 
 5. Paste the env vars from `.env.example` into Easypanel. Check `GET /api/diag?secret=<WEBHOOK_SECRET>`.
@@ -167,8 +205,9 @@ backend/app/
   agent/               triage.py (decision engine) · brain.py (state machine) · prompts · case · warranty
   ai/                  bedrock.py · voice.py (Transcribe/Polly, Sarvam fallback) · gemini · groq · llm routing
   guide/               illustrated PDF guide
-  knowledge/           repair_kb.yaml playbooks
+  knowledge/           repair_kb.yaml playbooks · rag.py (Bedrock Knowledge Base retrieval)
   live/                Gemini Live bridge + mobile call page
+backend/scripts/       ingest_kb.py (iFixit / playbooks / PDFs -> S3 -> Knowledge Base)
 backend/tests/         triage, conversation, WhatsApp channel, robustness
 ```
 
