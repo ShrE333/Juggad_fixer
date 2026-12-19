@@ -2,7 +2,7 @@
 
 **An AI repair expert on WhatsApp, for anything broken.** Message the Jugaad Fixer number with a photo or a voice note (any Indian language). It decides what you can safely fix at home and what needs an expert, then guides you with an **illustrated step-by-step PDF**, guided chat repair, or a live video call.
 
-Built for the AWS **Winter Hacks** challenge. AI, voice and storage run on AWS (Bedrock, Transcribe, Polly, S3, DynamoDB, EC2). Only the live video call uses Gemini Live.
+Built for the AWS **Winter Hacks** challenge. AI, voice and storage run on AWS (Bedrock, Transcribe, Polly, S3, DynamoDB, EventBridge Scheduler, SQS, EC2). Only the live video call uses Gemini Live.
 
 > Photo of a broken mixer, phone, fan, chair, bicycle or tap → 1 to 3 questions a technician would ask → **clear, explainable verdict** → illustrated PDF guide and guided repair (or what to tell the technician, with warranty info found in the background).
 
@@ -55,6 +55,87 @@ iFixit guides are **CC BY-NC-SA 3.0**: non-commercial use with attribution. The 
 3. Sync: `python scripts/ingest_kb.py --playbooks --sync --kb-id <KB_ID> --data-source-id <DS_ID>` (re-run `--sync` alone after adding documents). It waits for the ingestion job and prints stats.
 4. Set `KB_ID=<KB_ID>` (and `KB_REGION`) on the API. Optional tuning: `KB_RESULTS`, `KB_MIN_SCORE`.
 
+## Follow-ups & memory
+
+A repair doesn't end at the verdict, so the bot checks back in.
+
+- **Lifecycle:** after every verdict it schedules check-ins on **day 1, 3 and 7** (`FOLLOWUP_DAYS`). Each is a short WhatsApp message with numbered replies: **1** fixed · **2** still broken · **3** need help. Day 7 ends with "if anything else breaks, just type *jugaad*". Replying 1 closes the case and counts toward the impact numbers.
+- **Opt-out:** reply *stop* at any time and no more follow-ups are sent. `FOLLOWUPS_ENABLED=false` turns the feature off globally.
+- **Time window:** messages go out only between 9:00 and 21:00 in `TIMEZONE` (default `Asia/Kolkata`; `FOLLOWUP_WINDOW=9-21`). One that falls outside the window waits for the next opening.
+- **Privacy:** we only ever message people who messaged us first, never groups, and never cold. A profile holds just their past repairs (item, fault, verdict, outcome) in DynamoDB, used to say "Welcome back! Last time we fixed your table fan" and to let the diagnosis ask "is this the same mixer?".
+- **Anytime:** typing *jugaad* opens a conversation.
+- **Scheduling:** with `FOLLOWUP_QUEUE_URL`, `FOLLOWUP_QUEUE_ARN` and `FOLLOWUP_SCHEDULER_ROLE_ARN` set, each check-in is a one-time **EventBridge Scheduler** `at()` schedule that sends a message to an **SQS** queue and deletes itself; the API long-polls the queue. Without them an in-app scheduler runs instead; its pending follow-ups are saved in the store, so they survive restarts when DynamoDB is configured (with in-memory storage they're lost on restart).
+
+### EventBridge Scheduler + SQS setup
+1. **SQS:** create a standard queue named `jugaad-followups` (same region as the API). Note its URL and ARN.
+2. **Scheduler role:** create an IAM role with trust policy for `scheduler.amazonaws.com`, and a permission policy allowing `sqs:SendMessage` on the queue. Note its ARN.
+
+Trust policy:
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": { "Service": "scheduler.amazonaws.com" },
+    "Action": "sts:AssumeRole"
+  }]
+}
+```
+Permission policy (replace `REGION`, `ACCOUNT`):
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "sqs:SendMessage",
+    "Resource": "arn:aws:sqs:REGION:ACCOUNT:jugaad-followups"
+  }]
+}
+```
+3. **EC2 instance role:** add this statement set (replace `REGION`, `ACCOUNT`, `SCHEDULER_ROLE_NAME`):
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "FollowupSchedules",
+      "Effect": "Allow",
+      "Action": ["scheduler:CreateSchedule", "scheduler:DeleteSchedule"],
+      "Resource": "arn:aws:scheduler:REGION:ACCOUNT:schedule/default/jf-*"
+    },
+    {
+      "Sid": "PassSchedulerRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::ACCOUNT:role/SCHEDULER_ROLE_NAME",
+      "Condition": { "StringEquals": { "iam:PassedToService": "scheduler.amazonaws.com" } }
+    },
+    {
+      "Sid": "FollowupQueue",
+      "Effect": "Allow",
+      "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"],
+      "Resource": "arn:aws:sqs:REGION:ACCOUNT:jugaad-followups"
+    }
+  ]
+}
+```
+4. **Env vars:** `FOLLOWUP_QUEUE_URL`, `FOLLOWUP_QUEUE_ARN`, `FOLLOWUP_SCHEDULER_ROLE_ARN`. After a verdict, a schedule should appear in the EventBridge Scheduler console.
+
+## Impact tracking
+
+`GET /api/impact` is public (aggregates only, no personal data) and feeds the live section on the website.
+
+| Number | Meaning |
+|---|---|
+| Repairs guided | Cases that reached a verdict |
+| Fixed / fix success rate | Users who replied "fixed" to a follow-up, and that share of repairs |
+| ₹ saved | **Estimate.** For each fixed DIY repair: `TECHNICIAN_VISIT_INR` (default 500) minus the part cost. Not measured savings |
+| kg e-waste avoided | **Estimate.** Typical weight of an item of that kind, counted when it was repaired instead of thrown away |
+| Verdicts by tier | DIY, careful, warranty, expert, stop |
+| Dangerous situations stopped | Cases where triage returned ⛔ Stop |
+
+Fixed counts rely on users telling us; people who never reply aren't counted, so the real numbers are likely higher, and the rupee and kg figures are rough by design.
+
 ## Videos and LLM choice
 
 - The bot understands **WhatsApp videos** (Amazon Nova video understanding). Settings: `BEDROCK_VIDEO_MODEL` (empty = `BEDROCK_MODEL`) and `VIDEO_MAX_SECONDS` (longer clips are trimmed).
@@ -76,10 +157,15 @@ flowchart LR
   API -- step images --> NC[Nova Canvas]
   API --> PDF[Illustrated PDF guide]
   PDF -- sendFile --> WAHA
-  API --> DB[(DynamoDB · cases)]
+  API --> DB[(DynamoDB · cases, user memory)]
   API --> S3[(S3 · photos, PDFs)]
   API -. background .-> WR[Warranty lookup]
-  SITE[Website<br/>wa.me link + QR] --> WA
+  API -- verdict: schedule day 1/3/7 --> EB[EventBridge Scheduler]
+  EB -- at() message --> SQS[(Amazon SQS<br/>jugaad-followups)]
+  SQS -- long poll --> API
+  API -- check-in message --> WAHA
+  SITE[Website<br/>wa.me link + QR + live impact] --> WA
+  SITE -- GET /api/impact --> API
   U -- taps video link --> WEB[Live call page<br/>camera + mic]
   WEB <-- WebSocket PCM + 1fps frames --> API
   API <-- Live API --> GL[Gemini Live<br/>native audio + video]
@@ -92,7 +178,9 @@ flowchart LR
 | Guide illustrations | Amazon Nova Canvas (us-east-1) |
 | Voice note to text | Amazon Transcribe (S3 in, job, delete) |
 | Text to voice note | Amazon Polly (neural, Hindi and Indian English) |
-| Cases, chat state | DynamoDB |
+| Cases, chat state, per-user repair memory, impact counters | DynamoDB |
+| Follow-up scheduling (day 1, 3, 7) | Amazon EventBridge Scheduler (one-time `at()` schedules) |
+| Follow-up delivery queue | Amazon SQS (`jugaad-followups`) |
 | Photos, PDF guides | S3 (presigned links) |
 | Hosting | EC2 ap-south-1 (Easypanel: API + WAHA) |
 | Live video call | Gemini Live (needs `GEMINI_API_KEY`) |
@@ -190,7 +278,8 @@ The ingestion script additionally needs `bedrock:StartIngestionJob`, `bedrock:Ge
 
 Transcribe reads the voice note from (and writes its transcript to) `BUCKET/transcribe/` using the caller's permissions, so the S3 statement above is enough. No bucket policy is needed.
 
-5. Paste the env vars from `.env.example` into Easypanel. Check `GET /api/diag?secret=<WEBHOOK_SECRET>`.
+5. Optional: set up follow-up scheduling (see *Follow-ups & memory* above).
+6. Paste the env vars from `.env.example` into Easypanel. Check `GET /api/diag?secret=<WEBHOOK_SECRET>`.
 
 ## Project layout
 
@@ -200,7 +289,7 @@ backend/app/
   runtime.py           Agent(store, notify, send_file)
   config.py  store.py  settings; DynamoDB + S3 (or in-memory)
   channels/waha.py     webhook (1:1 only, flood guard), media, voice, notify, send_file, WAHA session sync
-  channels/site.py     website API: GET /api/bot
+  channels/site.py     website API: GET /api/bot, GET /api/impact
   web/index.html       landing page
   agent/               triage.py (decision engine) · brain.py (state machine) · prompts · case · warranty
   ai/                  bedrock.py · voice.py (Transcribe/Polly, Sarvam fallback) · gemini · groq · llm routing
@@ -218,7 +307,7 @@ backend/tests/         triage, conversation, WhatsApp channel, robustness
 - **Phone says "couldn't link device"**: update the WAHA image.
 
 ## Roadmap
-- [ ] Repair history and "fixed it!" outcomes in DynamoDB
+- [x] Repair history, follow-ups and "fixed it!" outcomes in DynamoDB
 - [ ] Amazon product API for real part prices
 - [ ] Book a technician from an expert verdict
 - [ ] Per-user usage limits; CloudWatch latency dashboards

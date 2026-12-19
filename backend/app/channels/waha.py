@@ -304,6 +304,14 @@ async def _prepare_video(data: bytes, mime: str) -> tuple[tuple[bytes, str], tup
     return video, frame, transcript
 
 
+def sender_name(payload: dict) -> str:
+    """Display name from the webhook; the field differs per WAHA engine (NOWEB / WEBJS / GOWS)."""
+    data = payload.get("_data") or {}
+    info = data.get("Info") or {}
+    name = payload.get("notifyName") or data.get("notifyName") or info.get("PushName") or ""
+    return name.strip() if isinstance(name, str) else ""
+
+
 async def _handle_message(session: str, payload: dict) -> None:
     from app.runtime import agent
 
@@ -357,7 +365,8 @@ async def _handle_message(session: str, payload: dict) -> None:
                 await _say(session, chat_id, HINT_MEDIA)
             return
 
-        replies, case = await agent.handle_message(key, text, image, video=video)
+        kw = {"name": sender} if (sender := sender_name(payload)) else {}  # only when known: keeps 4-arg stand-ins working
+        replies, case = await agent.handle_message(key, text, image, video=video, **kw)
         if not case:
             return
 

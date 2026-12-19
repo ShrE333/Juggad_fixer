@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import uuid
 from enum import Enum
 
 from pydantic import BaseModel, Field
@@ -23,6 +24,7 @@ class DeviceInfo(BaseModel):
     part_numbers: list[str] = Field(default_factory=list)
     age_years: float | None = None
     under_warranty: bool | None = None
+    weight_kg: float | None = None   # approximate weight, for the e-waste impact estimate
 
 
 class Hypothesis(BaseModel):
@@ -39,6 +41,9 @@ class Turn(BaseModel):
 
 class Case(BaseModel):
     chat_id: str
+    case_id: str = Field(default_factory=lambda: uuid.uuid4().hex)  # ties the case to its RepairRecord
+    started_at: float = Field(default_factory=time.time)
+    verdict_at: float = 0.0          # when the current verdict was delivered (0 = none yet)
     stage: Stage = Stage.DIAGNOSING
     language: str = "en-IN"
     reply_in_voice: bool = False

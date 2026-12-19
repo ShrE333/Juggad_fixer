@@ -9,6 +9,7 @@ import uuid
 from functools import lru_cache
 
 from app.agent.case import Case
+from app.agent.memory import UserProfile
 from app.config import get_settings
 
 
@@ -23,6 +24,7 @@ class MemoryStore:
         self._tokens: dict[str, tuple[str, float]] = {}
         self._media: dict[str, bytes] = {}
         self._kv: dict[str, str] = {}
+        self._profiles: dict[str, str] = {}
 
     async def kv_get(self, key: str) -> str | None:
         return self._kv.get(key)
@@ -43,6 +45,13 @@ class MemoryStore:
 
     async def delete_case(self, chat_id: str) -> None:
         self._cases.pop(chat_id, None)
+
+    async def get_profile(self, chat_id: str) -> UserProfile:
+        raw = self._profiles.get(chat_id)
+        return UserProfile.model_validate_json(raw) if raw else UserProfile(chat_id=chat_id)
+
+    async def save_profile(self, profile: UserProfile) -> None:
+        self._profiles[profile.chat_id] = profile.model_dump_json()
 
     async def create_live_token(self, chat_id: str, ttl_s: int) -> str:
         token = secrets.token_urlsafe(16)
@@ -104,6 +113,17 @@ class AwsStore(MemoryStore):
 
     async def delete_case(self, chat_id: str) -> None:
         await asyncio.to_thread(self._table.delete_item, Key={"pk": f"case#{chat_id}"})
+
+    async def get_profile(self, chat_id: str) -> UserProfile:
+        res = await asyncio.to_thread(self._table.get_item, Key={"pk": f"user#{chat_id}"})
+        item = res.get("Item")
+        return UserProfile.model_validate_json(item["data"]) if item else UserProfile(chat_id=chat_id)
+
+    async def save_profile(self, profile: UserProfile) -> None:
+        # No TTL: the profile is the user's memory with us (cases expire after 30 days, this does not).
+        await asyncio.to_thread(
+            self._table.put_item, Item={"pk": f"user#{profile.chat_id}", "data": profile.model_dump_json()}
+        )
 
     async def create_live_token(self, chat_id: str, ttl_s: int) -> str:
         token = secrets.token_urlsafe(16)

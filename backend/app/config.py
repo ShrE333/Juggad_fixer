@@ -72,6 +72,18 @@ class Settings(BaseSettings):
     sarvam_tts_model: str = "bulbul:v4-flash"
     sarvam_tts_speaker: str = ""  # empty = model default; speaker ids are model-specific
 
+    # ---- Follow-ups, memory, impact ------------------------------------------------
+    followups_enabled: bool = True
+    followup_days: str = "1,3,7"           # days after a verdict to check in on WhatsApp
+    followup_window: str = "9-21"          # only send between these hours (local time)
+    timezone: str = "Asia/Kolkata"
+    # Amazon EventBridge Scheduler -> SQS. All three set = AWS scheduling; empty = in-app scheduler.
+    followup_queue_url: str = ""
+    followup_queue_arn: str = ""
+    followup_scheduler_role_arn: str = ""  # role EventBridge Scheduler assumes to send to the queue
+    # Impact estimates (shown on the website): what a technician visit typically costs.
+    technician_visit_inr: int = 500
+
     # Agent behaviour
     diagnosis_confidence_threshold: float = 0.75
     max_diagnostic_questions: int = 4

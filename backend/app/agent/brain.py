@@ -17,6 +17,9 @@ from typing import Awaitable, Callable
 from app import guide
 from app.agent import prompts, triage, warranty
 from app.agent.case import Case, DeviceInfo, Hypothesis, Stage
+from app.agent.followups import Followups
+from app.agent.impact import Impact
+from app.agent.memory import DIY_TIERS, RepairRecord, UserProfile, profile_context, welcome_back_line
 from app.agent.triage import HAZARDS, Tier, TriageInput, Verdict
 from app.ai import llm
 from app.config import get_settings
@@ -34,6 +37,12 @@ START = {"start", "shuru", "haan", "yes", "ok", "okay", "chalo", "go", "start ka
 NEXT = {"next", "done", "ho gaya", "hogaya", "ho gya", "aage", "agla", "✅", "👍", "kar diya", "kiya"}
 GUIDE = {"guide", "pdf", "/guide", "/pdf", "guide bhejo", "pdf bhejo", "send guide", "send pdf"}
 GREET = {"hi", "hii", "hello", "hey", "hola", "namaste", "namaskar", "vanakkam", "start", "help", "/help", "/start", "hi jugaad"}
+
+# "type jugaad anytime" (follow-ups) - plus the spellings people actually use.
+WAKE_RE = re.compile(r"^(?:(?:hi|hello|hey|namaste)[ ,]+)?(?:jugaad|jugad|juggad|jugaadu|judaad)(?: fixer)?$")
+OPT_OUT = {"stop", "stop reminders", "unsubscribe", "band karo", "reminders off"}
+OPT_IN = {"start reminders", "reminders on"}
+FOLLOWUP_REPLY_TTL_S = 3 * 86400
 
 _DIGITS = {"1️⃣": "1", "2️⃣": "2", "3️⃣": "3", "1.": "1", "2.": "2", "3.": "3", "1)": "1", "2)": "2", "3)": "3"}
 
@@ -53,6 +62,10 @@ WELCOME = (
     "*PDF guide* with pictures of your own item.\n\n"
     "_Type *new* anytime to start over._"
 )
+WELCOME_SHORT = (
+    "📸 Send a *photo* of what's broken and tell me what's wrong (text or voice note, any language).\n\n"
+    "_Type *new* anytime to start over._"
+)
 NEW_MSG = "🔄 *New problem!* Send a photo of the broken item and tell me what's wrong."
 DONE_OPTIONS = "1️⃣ Yes, fixed 🎉\n2️⃣ Still broken\n3️⃣ New problem"
 APOLOGY = "😕 Sorry, I couldn't make the PDF guide this time.\nReply *1* and I'll guide you step by step right here."
@@ -69,6 +82,8 @@ class Agent:
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._tasks: set[asyncio.Task] = set()
         self._guide_wanted: set[str] = set()
+        self.impact = Impact(store)
+        self.followups = Followups(self)
 
     def lock(self, chat_id: str) -> asyncio.Lock:
         return self._locks[chat_id]
@@ -76,25 +91,58 @@ class Agent:
     # ------------------------------------------------------------------ entry
     async def handle_message(
         self, chat_id: str, text: str, image: tuple[bytes, str] | None = None,
-        video: tuple[bytes, str] | None = None,
+        video: tuple[bytes, str] | None = None, name: str | None = None,
     ) -> tuple[list[str], Case]:
         """One inbound message from anyone. Each chat_id is its own conversation.
 
         A video arrives with `image` = one keyframe, so the frame is stored like a photo (the PDF guide uses it).
+        `name` is the sender's display name when the channel knows it.
         """
         timeout = get_settings().active_timeout_minutes * 60
         now = time.time()
         async with self.lock(chat_id):
+            profile = await self.store.get_profile(chat_id)
+            profile.first_seen = profile.first_seen or now
+            profile.last_seen = now
+            if name and name.strip():
+                profile.name = name.strip()[:40]
             case = await self.store.get_case(chat_id)
             t = _norm(text)
             t = _DIGITS.get(t, t)
             media = bool(image or video)
+            pending, profile.pending_followup = profile.pending_followup, None  # any message answers or drops it
+
+            if not media and (t in OPT_OUT or t in OPT_IN):
+                replies = await self._set_reminders(profile, case, t in OPT_IN)
+                await self.store.save_profile(profile)
+                return replies, case
+
+            force_fresh = False
+            if pending and not media and t in ("1", "2", "3") and now - pending.get("sent_at", 0) < FOLLOWUP_REPLY_TTL_S:
+                if t == "3":  # "need help" -> a fresh conversation, welcome-back style
+                    force_fresh, t = True, "jugaad"
+                elif handled := await self._followup_reply(profile, pending, t, case, now):
+                    replies, case = handled
+                    await self.store.save_case(case)
+                    await self.store.save_profile(profile)
+                    return replies, case
+
             cmd = None if media else self._number_command(case, t)
+            wake = not media and bool(WAKE_RE.match(t))
             is_reset = (t in RESET or cmd == "new") and not media
             stale = bool(case.last_active_at) and now - case.last_active_at > timeout
-            fresh = (not case.history) or stale or is_reset or (case.stage == Stage.DONE and media)
+            in_progress = any(x.role == "user" for x in case.history) and not stale and case.stage != Stage.DONE
+            if wake and in_progress and not force_fresh:  # "jugaad" mid-repair: keep the case
+                case.last_active_at = now
+                what = case.device.item or "repair"
+                replies = [await self.localize(f"👋 I'm here - let's continue with your {what}.", case)]
+                await self.store.save_case(case)
+                await self.store.save_profile(profile)
+                return replies, case
+            fresh = (not case.history) or stale or is_reset or force_fresh or wake or (case.stage == Stage.DONE and media)
             if fresh:
-                case = Case(chat_id=chat_id, language=case.language, reply_in_voice=case.reply_in_voice)
+                case = Case(chat_id=chat_id, language=case.language if case.history else (profile.language or case.language),
+                            reply_in_voice=case.reply_in_voice)
             case.active, case.last_active_at = True, now
 
             if is_reset:
@@ -104,8 +152,11 @@ class Agent:
                     case.image_keys.append(await self.store.put_media(chat_id, image[0], image[1]))
                 if video:
                     await self.store.put_media(chat_id, video[0], video[1], ".mp4")
-                replies = await self._route(case, text or "", image, t, cmd, video)
+                replies = await self._route(case, text or "", image, t, cmd, video, profile, wake)
+            await self._sync_repair(profile, case)
+            profile.language = case.language
             await self.store.save_case(case)
+            await self.store.save_profile(profile)
             start_guide = chat_id in self._guide_wanted
             self._guide_wanted.discard(chat_id)
         self._maybe_start_warranty_lookup(case)
@@ -117,6 +168,95 @@ class Agent:
         self, chat_id: str, text: str, image: tuple[bytes, str] | None = None, video: tuple[bytes, str] | None = None
     ) -> tuple[list[str], Case]:
         return await self.handle_message(chat_id, text, image, video)
+
+    # ------------------------------------------------- memory, outcomes, follow-ups
+    async def _sync_repair(self, profile: UserProfile, case: Case) -> None:
+        """Create/update the RepairRecord when a (new) verdict was delivered during this message."""
+        v = case.verdict
+        rec = profile.find(case.case_id)
+        if not v or not case.verdict_at or (rec and rec.verdict_at == case.verdict_at):
+            return
+        before = rec.model_copy() if rec else None
+        d = case.device
+        rec = rec or RepairRecord(id=case.case_id, started_at=case.started_at)
+        est = v.get("est_cost_inr")
+        rec.item, rec.brand, rec.model = v.get("item") or d.item or "", d.brand or "", d.model or ""
+        rec.fault, rec.tier, rec.verdict_at = v.get("fault_label") or "", v["tier"], case.verdict_at
+        rec.weight_kg, rec.est_cost_lo = d.weight_kg, (est[0] if est else None)
+        rec.outcome, rec.outcome_at, rec.saved_inr, rec.guide_key = "", 0.0, 0, ""  # a new verdict reopens the repair
+        profile.upsert(rec)
+        await self.impact.update(before, rec, new_user=not profile.counted_user)
+        profile.counted_user = True
+        await self.followups.on_verdict(profile, rec)
+
+    @staticmethod
+    def _saved_inr(rec: RepairRecord) -> int:
+        """What a DIY fix saved: a technician visit minus our estimated cost of parts."""
+        visit = get_settings().technician_visit_inr
+        return max(visit - rec.est_cost_lo, 0) if rec.est_cost_lo is not None else visit
+
+    async def _set_outcome(self, profile: UserProfile, repair_id: str, outcome: str) -> RepairRecord | None:
+        rec = profile.find(repair_id)
+        if rec is None:
+            return None
+        before = rec.model_copy()
+        rec.outcome, rec.outcome_at = outcome, time.time()
+        rec.saved_inr = self._saved_inr(rec) if outcome == "fixed" and rec.tier in DIY_TIERS else 0
+        await self.impact.update(before, rec)
+        if outcome == "still_broken":
+            await self.followups.cancel(profile.chat_id, rec.id)  # the new verdict schedules fresh ones
+        return rec
+
+    @staticmethod
+    def _impact_line(rec: RepairRecord | None) -> str:
+        if rec is None or rec.outcome not in ("fixed", "technician"):
+            return ""
+        bits = ([f"saved about ₹{rec.saved_inr}"] if rec.saved_inr else []) + [
+            f"kept about {rec.weight_kg or 1.0:g} kg out of the landfill"]
+        return "You just " + " and ".join(bits) + "!"
+
+    async def _set_reminders(self, profile: UserProfile, case: Case, on: bool) -> list[str]:
+        profile.followups_opt_out = not on
+        lang = Case(chat_id=case.chat_id, language=profile.language or case.language)
+        if on:
+            msg = "👍 Reminders are back on. I'll check in after your next repair."
+        else:
+            msg = "Okay, no more reminders. Type *jugaad* anytime if you need me."
+            for r in profile.repairs:
+                await self.followups.cancel(profile.chat_id, r.id)
+        return [await self.localize(msg, lang)]
+
+    async def _followup_reply(
+        self, profile: UserProfile, pending: dict, t: str, case: Case, now: float
+    ) -> tuple[list[str], Case] | None:
+        """Answer "1"/"2" to a follow-up check-in. None = the repair is gone; treat it as a normal message."""
+        rec = profile.find(pending.get("repair_id", ""))
+        if rec is None:
+            return None
+        diy = rec.tier in DIY_TIERS
+        lang = profile.language or case.language
+        lang_case = Case(chat_id=case.chat_id, language=lang)
+        if t == "1":
+            rec = await self._set_outcome(profile, rec.id, "fixed" if diy else "technician")
+            head = "🎉 *Wonderful, glad it's working!*" if diy else "🎉 *Great, glad it's sorted!*"
+            msg = f"{head} {self._impact_line(rec)}\nSend a photo anytime something else breaks."
+            return [await self.localize(msg, lang_case)], case
+        if not diy:  # "not yet": nothing broke, just remind them what to tell the technician
+            msg = (f"No problem - when you go, tell them: _{rec.fault or 'what we found'}_.\n"
+                   "Type *jugaad* anytime if you need me.")
+            return [await self.localize(msg, lang_case)], case
+        await self._set_outcome(profile, rec.id, "still_broken")
+        msg = "😕 *Sorry to hear that.* What's happening now? Send a photo or video."
+        reopened = Case(
+            chat_id=case.chat_id, case_id=rec.id, language=lang, reply_in_voice=case.reply_in_voice,
+            device=DeviceInfo(item=rec.item, brand=rec.brand or None, model=rec.model or None, weight_kg=rec.weight_kg),
+            symptoms=[f"earlier fault: {rec.fault}", "tried the repair - still not working"],
+            fault_description=rec.fault, active=True, last_active_at=now,
+        )
+        reply = await self.localize(msg, reopened)
+        reopened.add_turn("user", "[follow-up] it's still broken")
+        reopened.add_turn("agent", msg)
+        return [reply], reopened
 
     @staticmethod
     def _number_command(case: Case, t: str) -> str | None:
@@ -137,13 +277,16 @@ class Agent:
 
     async def _route(
         self, case: Case, text: str, image: tuple[bytes, str] | None, t: str, cmd: str | None,
-        video: tuple[bytes, str] | None = None,
+        video: tuple[bytes, str] | None = None, profile: UserProfile | None = None, wake: bool = False,
     ) -> list[str]:
         media = bool(image or video)
         is_diy = bool(case.verdict) and case.verdict["tier"] in ("diy", "diy_careful")
-        if not media and t in GREET and not any(x.role == "user" for x in case.history):
-            case.add_turn("agent", WELCOME)
-            return [await self.localize(WELCOME, case)]
+        if not media and (t in GREET or wake) and not any(x.role == "user" for x in case.history):
+            card = WELCOME
+            if profile and any(r.item for r in profile.repairs):  # returning user: short version
+                card = f"{welcome_back_line(profile)}\n\n{WELCOME_SHORT}"
+            case.add_turn("agent", card)
+            return [await self.localize(card, case)]
         if cmd is None and not media:
             if t in LIVE:
                 cmd = "live"
@@ -162,20 +305,27 @@ class Agent:
         if cmd == "next":
             return await self.advance(case)
         if cmd == "fixed":
-            return [await self.localize("🎉 *Wonderful, glad it's fixed!*\nSend a photo anytime you have something else to repair.", case)]
+            rec = await self._set_outcome(profile, case.case_id, "fixed") if profile else None
+            msg = ("🎉 *Wonderful, glad it's fixed!*\n" + (self._impact_line(rec) + "\n" if rec else "")
+                   + "Send a photo anytime you have something else to repair.")
+            return [await self.localize(msg, case)]
         if cmd == "broken":
+            if profile:
+                await self._set_outcome(profile, case.case_id, "still_broken")
             return await self.still_broken(case)
         if case.stage == Stage.GUIDING:
-            return await self.guide_assist(case, text, image, video)
-        return await self.diagnose(case, text, image, video)
+            return await self.guide_assist(case, text, image, video, profile)
+        return await self.diagnose(case, text, image, video, profile)
 
     # -------------------------------------------------------------- diagnose
     async def diagnose(
-        self, case: Case, text: str, image: tuple[bytes, str] | None, video: tuple[bytes, str] | None = None
+        self, case: Case, text: str, image: tuple[bytes, str] | None, video: tuple[bytes, str] | None = None,
+        profile: UserProfile | None = None,
     ) -> list[str]:
+        memory = profile_context(profile) if profile else ""
         out = await llm.generate_json(
             prompts.diagnose_system(case.device.kb_device),
-            prompts.diagnose_prompt(case.summary(), self._history(case), text, bool(image), bool(video)),
+            prompts.diagnose_prompt(case.summary(), self._history(case), text, bool(image), bool(video), memory),
             [image] if image else None,
             **_video_kw(video),
         )
@@ -202,6 +352,7 @@ class Agent:
     async def deliver_verdict(self, case: Case) -> list[str]:
         v = run_triage(case)
         case.verdict = v.to_dict()
+        case.verdict_at = time.time()
         case.stage = Stage.DONE if v.tier == Tier.STOP else Stage.VERDICT
         if v.is_diy and get_settings().guide_enabled:
             case.guide_status, case.guide_key = "", None
@@ -268,11 +419,14 @@ class Agent:
         return [self._step_message(case)]
 
     async def guide_assist(
-        self, case: Case, text: str, image: tuple[bytes, str] | None, video: tuple[bytes, str] | None = None
+        self, case: Case, text: str, image: tuple[bytes, str] | None, video: tuple[bytes, str] | None = None,
+        profile: UserProfile | None = None,
     ) -> list[str]:
+        memory = profile_context(profile) if profile else ""
         out = await llm.generate_json(
             prompts.GUIDE_SYSTEM,
-            f"Case:\n{case.summary()}\n\nCurrent step: {self._step_message(case)}\n\n"
+            (f"What you remember about this user: {memory}\n\n" if memory else "")
+            + f"Case:\n{case.summary()}\n\nCurrent step: {self._step_message(case)}\n\n"
             f"User says{' (video attached)' if video else ' (photo attached)' if image else ''}: {text or '(no text)'}",
             [image] if image else None,
             **_video_kw(video),
@@ -285,6 +439,7 @@ class Agent:
             if not v.is_diy:
                 case.stage = Stage.VERDICT
                 case.verdict = v.to_dict()
+                case.verdict_at = time.time()
                 return [await self.localize("✋ *Pause the repair* - I spotted something important.\n\n" + format_verdict(v, case), case)]
         replies = [out.get("reply") or "👍"]
         case.add_turn("agent", replies[0])
@@ -338,6 +493,10 @@ class Agent:
                     case.guide_key = await self.store.put_media(chat_id, g.pdf, "application/pdf", ".pdf")
                 case.guide_status = "sent"
                 await self.store.save_case(case)
+                profile = await self.store.get_profile(chat_id)
+                if (rec := profile.find(case.case_id)) and case.guide_key:
+                    rec.guide_key = case.guide_key
+                    await self.store.save_profile(profile)
         except Exception:
             log.exception("guide build failed for %s", chat_id)
             async with self.lock(chat_id):
@@ -470,6 +629,8 @@ def merge_diagnosis(case: Case, out: dict) -> None:
             setattr(d, f, str(out[f]))
     if _num(out.get("age_years")) is not None:
         d.age_years = _num(out["age_years"])
+    if (w := _num(out.get("approx_weight_kg"))) and 0 < w < 2000:
+        d.weight_kg = w
     if isinstance(out.get("under_warranty"), bool):
         d.under_warranty = out["under_warranty"]
     if out.get("kb_device") and get_device(out["kb_device"]):

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -17,9 +18,10 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # Keep the WAHA session wired to our webhook.
-    task = asyncio.create_task(waha.sync_loop())
+    tasks = [asyncio.create_task(waha.sync_loop()), asyncio.create_task(agent.followups.run())]
     yield
-    task.cancel()
+    for t in tasks:
+        t.cancel()
 
 
 app = FastAPI(title="Jugaad Fixer", version="0.2.0", lifespan=lifespan)
@@ -37,6 +39,18 @@ def _admin(secret: str) -> None:
     s = get_settings()
     if not s.webhook_secret or secret != s.webhook_secret:
         raise HTTPException(status_code=401, detail="pass ?secret=<WEBHOOK_SECRET>")
+
+
+_impact_cache: tuple[float, dict] = (0.0, {})
+
+
+@app.get("/api/impact")
+async def impact() -> dict:
+    """Public aggregate numbers for the website (no personal data). Cached for 30 s."""
+    global _impact_cache
+    if time.time() - _impact_cache[0] > 30:
+        _impact_cache = (time.time(), await agent.impact.snapshot())
+    return _impact_cache[1]
 
 
 @app.get("/api/diag")

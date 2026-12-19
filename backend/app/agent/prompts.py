@@ -33,6 +33,7 @@ Return ONLY JSON with this shape:
   "brand": "string or null", "model": "string or null",
   "part_numbers": ["any model/part/serial numbers read from photos"],
   "age_years": number or null, "under_warranty": true/false/null,
+  "approx_weight_kg": number or null,   // typical weight of this item, e.g. 2.5 for a mixer grinder
   "user_skill": "novice" | "some" | "experienced" | null,
   "new_symptoms": ["symptoms newly reported this turn"],
   "new_observations": ["what you SEE in new photos: damage, burn marks, part condition, labels"],
@@ -68,14 +69,17 @@ Fault details for the current item:
 {fault_catalog(kb_device)}"""
 
 
-def diagnose_prompt(case_summary: str, history: str, message: str, has_image: bool, has_video: bool = False) -> str:
+def diagnose_prompt(case_summary: str, history: str, message: str, has_image: bool, has_video: bool = False, memory: str = "") -> str:
     attach = " (with a video attached; a still frame of it is also attached as a photo)" if has_video else (
         " (with photo attached)" if has_image else "")
     video_note = (
         "\nA VIDEO is attached. Watch the motion and behaviour (wobble, grinding, sparks, smoke, leaks, "
         "not spinning, blinking error lights), read any '[spoken in video]' transcript in the message, "
         "and add what you see and hear to new_observations.\n" if has_video else "")
-    return f"""CASE SO FAR:
+    mem = (
+        "WHAT YOU REMEMBER ABOUT THIS USER (reuse known brand/model; if this looks like the same item, "
+        f"ask 'Is this the same one we fixed before?'):\n{memory}\n\n" if memory else "")
+    return f"""{mem}CASE SO FAR:
 {case_summary}
 
 RECENT CHAT:

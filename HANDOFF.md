@@ -1,6 +1,6 @@
 # Handoff: business-number WhatsApp + AWS-first AI + PDF guides
 
-**Status:** code complete, not deployed. Tests: `109 passed, 2 skipped` (`cd backend && pytest`). All AWS and WAHA calls are stubbed in tests, so nothing has run against real WAHA, Bedrock, Transcribe, Polly, S3 or the Knowledge Base yet.
+**Status:** code complete, not deployed. Tests: `157 passed, 2 skipped` (`cd backend && pytest`). All AWS and WAHA calls are stubbed in tests, so nothing has run against real WAHA, Bedrock, Transcribe, Polly, S3 or the Knowledge Base yet.
 
 Verified by hand (outside the tests): the ffmpeg video helpers (re-encode, frame grab, audio extraction, silent clip) with a real ffmpeg, and `scripts/ingest_kb.py` against the real iFixit API (dry run). The PDF still hasn't been rendered (needs Pango, i.e. the Docker image).
 
@@ -65,6 +65,12 @@ On a home-fix verdict (🟢 / 🟡), the bot builds a PDF in the background (~30
 - No `KB_ID`, a slow KB (6 s) or an error means no passages and the guide is built exactly as before.
 - **Code:** `app/knowledge/rag.py`, `app/guide/planner.py`, `backend/scripts/ingest_kb.py`.
 
+### 7. Follow-ups, memory & impact
+- **Follow-ups:** after every verdict the bot checks in on WhatsApp on **day 1, 3 and 7** (`FOLLOWUP_DAYS`), only between 9:00 and 21:00 local time (`FOLLOWUP_WINDOW`, `TIMEZONE=Asia/Kolkata`). Numbered replies: 1 fixed · 2 still broken · 3 need help. Day 7 ends with "if anything else breaks, just type *jugaad*". Users can reply *stop* to opt out. `FOLLOWUPS_ENABLED` toggles it.
+- **Scheduling:** **Amazon EventBridge Scheduler → Amazon SQS** when `FOLLOWUP_QUEUE_URL`, `FOLLOWUP_QUEUE_ARN` and `FOLLOWUP_SCHEDULER_ROLE_ARN` are set (one-time `at()` schedules that delete themselves; the app long-polls the queue). Otherwise an in-app scheduler is used (pending follow-ups are kept in DynamoDB, so they survive restarts; with in-memory storage they are lost).
+- **Memory:** a per-user profile in DynamoDB keeps past repairs (item, fault, verdict, outcome). Returning users get "Welcome back! Last time we fixed your table fan", and the diagnosis knows their history. Typing *jugaad* anytime opens a conversation.
+- **Impact:** public `GET /api/impact` returns repairs, fixed, fix rate, estimated ₹ saved (`TECHNICIAN_VISIT_INR` minus part cost for fixed DIY repairs), estimated kg of e-waste avoided, users, verdicts by tier and dangerous situations stopped. The website shows it as a live section under the hero (hidden until the endpoint answers).
+
 ## Deploy checklist
 
 1. **AWS console**
@@ -73,6 +79,7 @@ On a home-fix verdict (🟢 / 🟡), the bot builds a PDF in the background (~30
    - [ ] DynamoDB table (`pk` String, TTL `ttl`) → set `DYNAMODB_TABLE`.
    - [ ] Attach the IAM policy in `README.md` → *Setup → AWS* to the EC2 instance role (now includes `bedrock:Retrieve` on the KB).
    - [ ] Knowledge Base: run `python backend/scripts/ingest_kb.py --playbooks --ifixit` (creds + `S3_BUCKET`), create the KB in the Bedrock console (S3 prefix `kb/`, Titan Text Embeddings V2, S3 Vectors), run the script again with `--sync --kb-id ... --data-source-id ...`, then set `KB_ID` (and `KB_REGION` if the KB is in another region).
+   - [ ] Follow-ups: create the SQS queue `jugaad-followups` and the EventBridge Scheduler role, add the scheduler/SQS permissions to the EC2 instance role (README → *EventBridge Scheduler + SQS setup*), then set `FOLLOWUP_QUEUE_URL`, `FOLLOWUP_QUEUE_ARN`, `FOLLOWUP_SCHEDULER_ROLE_ARN`. Skip it to use the in-app scheduler.
 2. **WAHA**
    - [ ] Create a session in the dashboard and scan it with the bot's phone.
    - [ ] Set `WAHA_SESSION` to that session's name.
@@ -84,6 +91,7 @@ On a home-fix verdict (🟢 / 🟡), the bot builds a PDF in the background (~30
    - LLM/video: `LLM_PRIMARY`, `BEDROCK_VIDEO_MODEL`, `VIDEO_MAX_SECONDS`
    - Knowledge Base: `KB_ID`, `KB_REGION`, `KB_RESULTS`, `KB_MIN_SCORE`, `KB_S3_PREFIX`
    - `BOT_NUMBER`
+   - Follow-ups: `FOLLOWUPS_ENABLED`, `FOLLOWUP_DAYS`, `FOLLOWUP_WINDOW`, `TIMEZONE`, `FOLLOWUP_QUEUE_URL`, `FOLLOWUP_QUEUE_ARN`, `FOLLOWUP_SCHEDULER_ROLE_ARN`, `TECHNICIAN_VISIT_INR`
 
    These are gone: `WAHA_MULTI_SESSION`, `MAX_SESSIONS`.
 4. **Rebuild the image.** The Dockerfile now installs Pango + `fonts-noto-core` for the PDF, so the image is about 150 MB bigger.
@@ -101,7 +109,12 @@ On a home-fix verdict (🟢 / 🟡), the bot builds a PDF in the background (~30
    - `2` → video call link
    - a short video of the fault → diagnosis
    - with `KB_ID` set: open the PDF and check the **Sources** section (iFixit title, URL, licence) and the "Based on real repair manuals" chip on the cover
-4. **Expected timings:** diagnosis ~2–5 s; voice notes +5–20 s (Transcribe is a batch job); the PDF arrives ~30–90 s after the verdict.
+4. **Follow-ups and impact:**
+   - After a verdict, confirm a schedule appears in the **EventBridge Scheduler** console (one per follow-up day) and that it deletes itself after firing.
+   - Check the follow-up message arrives inside the 9:00 to 21:00 window, reply `1`, then check `GET /api/impact`: `fixed` and `repairs` go up and the website's impact section updates within 60 s.
+   - Message again from the same phone: expect the "Welcome back" line. Reply *stop*: no more follow-ups.
+   - To test quickly without waiting a day, set `FOLLOWUP_DAYS` to `1` and inspect the schedule in the console (only use fractional days if the backend supports them).
+5. **Expected timings:** diagnosis ~2–5 s; voice notes +5–20 s (Transcribe is a batch job); the PDF arrives ~30–90 s after the verdict.
 
 ## Known limits / next steps
 - **Voice replies:** Polly only speaks Hindi and English. Other languages get a text reply unless Sarvam is configured.
