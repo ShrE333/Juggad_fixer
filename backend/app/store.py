@@ -12,6 +12,11 @@ from app.agent.case import Case
 from app.config import get_settings
 
 
+def _safe(chat_id: str) -> str:
+    """S3-friendly key segment: 'wa:default:9198xxxx@c.us' -> 'wa_default_9198xxxx_c.us'."""
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in chat_id)
+
+
 class MemoryStore:
     def __init__(self) -> None:
         self._cases: dict[str, dict] = {}
@@ -50,10 +55,17 @@ class MemoryStore:
             return None
         return item[0]
 
-    async def put_media(self, chat_id: str, data: bytes, mime: str) -> str:
-        key = f"media/{chat_id}/{uuid.uuid4().hex}"
+    async def put_media(self, chat_id: str, data: bytes, mime: str, ext: str = "") -> str:
+        key = f"media/{_safe(chat_id)}/{uuid.uuid4().hex}{ext}"
         self._media[key] = data
         return key
+
+    async def get_media(self, key: str) -> bytes | None:
+        return self._media.get(key)
+
+    async def media_url(self, key: str, ttl_s: int = 7 * 86400) -> str | None:
+        """Shareable download link (S3 presigned URL). None when media isn't on S3."""
+        return None
 
 
 class AwsStore(MemoryStore):
@@ -108,12 +120,29 @@ class AwsStore(MemoryStore):
             return None
         return item["chat_id"]
 
-    async def put_media(self, chat_id: str, data: bytes, mime: str) -> str:
+    async def put_media(self, chat_id: str, data: bytes, mime: str, ext: str = "") -> str:
         if not self._s3:
-            return await super().put_media(chat_id, data, mime)
-        key = f"media/{chat_id}/{uuid.uuid4().hex}"
+            return await super().put_media(chat_id, data, mime, ext)
+        key = f"media/{_safe(chat_id)}/{uuid.uuid4().hex}{ext}"
         await asyncio.to_thread(self._s3.put_object, Bucket=self._bucket, Key=key, Body=data, ContentType=mime)
         return key
+
+    async def get_media(self, key: str) -> bytes | None:
+        if not self._s3 or key in self._media:
+            return await super().get_media(key)
+        try:
+            res = await asyncio.to_thread(self._s3.get_object, Bucket=self._bucket, Key=key)
+            return await asyncio.to_thread(res["Body"].read)
+        except Exception:
+            return None
+
+    async def media_url(self, key: str, ttl_s: int = 7 * 86400) -> str | None:
+        if not self._s3:
+            return None
+        return await asyncio.to_thread(
+            self._s3.generate_presigned_url, "get_object",
+            Params={"Bucket": self._bucket, "Key": key}, ExpiresIn=min(ttl_s, 7 * 86400),
+        )
 
 
 @lru_cache

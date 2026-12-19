@@ -16,18 +16,23 @@ def _unreachable_client():
     return httpx.AsyncClient(transport=httpx.MockTransport(boom))
 
 
-def test_connect_returns_503_not_500_when_waha_is_down(monkeypatch):
+def test_bot_endpoint_reports_unreachable_when_waha_is_down(monkeypatch):
     monkeypatch.setattr(w, "_http", _unreachable_client())
+    from app.config import get_settings
     from app.main import app
 
-    r = TestClient(app).post("/api/connect")
-    assert r.status_code == 503
-    assert "unreachable" in r.json()["detail"]
+    monkeypatch.setattr(get_settings(), "bot_number", "919812345678")
+    r = TestClient(app).get("/api/bot")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "UNREACHABLE"
+    assert body["wa_link"] == "https://wa.me/919812345678?text=Hi"
 
 
 def test_sync_survives_waha_down(monkeypatch):
     monkeypatch.setattr(w, "_http", _unreachable_client())
-    assert asyncio.run(w.sync_sessions()) == {"sessions": [], "webhook_added": []}
+    out = asyncio.run(w.sync_sessions())
+    assert out["webhook_added"] is False and out["status"] is None
     assert w.waha.unreachable
 
 

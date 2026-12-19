@@ -242,11 +242,11 @@ class LiveCall:
         log.info("starting live call %s on %s", self.case.chat_id, model)
         async with gemini.client().aio.live.connect(model=model, config=self._config(model)) as session:
             self.session = session
-            from app.channels.waha import session_of
+            from app.channels.waha import is_whatsapp
 
             await self.ws.send_json({
                 "type": "status", "state": "connected", "item": self.case.device.item,
-                "whatsapp": bool(session_of(self.case.chat_id)),
+                "whatsapp": bool(is_whatsapp(self.case.chat_id)),
             })
             opener = (
                 "The user just joined the video call. Greet them in one short sentence, "
@@ -325,7 +325,7 @@ class LiveCall:
 
     # ---------------------------------------------------------------- tools
     async def _tool(self, name: str, args: dict) -> dict:
-        from app.channels.waha import notify, session_of
+        from app.channels.waha import is_whatsapp, notify
         from app.runtime import agent
 
         log.info("live tool %s %s", name, args)
@@ -384,7 +384,7 @@ class LiveCall:
                 return {"warranty_info": fresh.warranty_info or "not found yet"}
 
             if name == "send_to_whatsapp":
-                if not session_of(c.chat_id):
+                if not is_whatsapp(c.chat_id):
                     return {"result": "not sent - this call isn't linked to WhatsApp; read it out instead"}
                 await notify(c.chat_id, args.get("text", ""))
                 return {"result": "sent"}
@@ -404,7 +404,7 @@ class LiveCall:
 
     async def finish(self) -> None:
         """Persist the call into the case and send a summary to WhatsApp."""
-        from app.channels.waha import notify, session_of
+        from app.channels.waha import is_whatsapp, notify
 
         if self.watcher:
             self.watcher.cancel()
@@ -416,7 +416,7 @@ class LiveCall:
         for role, text in self.transcript[-20:]:
             self.case.add_turn(role, f"[video call] {text}")
         await self._save()
-        if not session_of(self.case.chat_id):
+        if not is_whatsapp(self.case.chat_id):
             return
         try:
             summary = await llm.generate_text(prompts.SUMMARY_SYSTEM, f"Case:\n{self.case.summary()}\n\nCall transcript:\n{convo}")

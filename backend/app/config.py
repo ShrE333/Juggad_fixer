@@ -11,35 +11,55 @@ class Settings(BaseSettings):
     # Shared secret WAHA must send as ?secret=... on the webhook URL.
     webhook_secret: str = ""
 
-    # WAHA (WhatsApp HTTP API)
+    # WAHA (WhatsApp HTTP API). One session = the Jugaad Fixer WhatsApp number; anyone who
+    # messages that number talks to the bot.
     waha_url: str = "http://localhost:3000"
     waha_api_key: str = ""
-    waha_session: str = "default"          # used only when waha_multi_session is false
-    waha_multi_session: bool = True        # one WAHA session per user (free since WAHA 2026.6.1)
-    max_sessions: int = 50                 # cap on linked users, protects the EC2 box
+    waha_session: str = "default"
+    # Shown on the website ("Chat on WhatsApp"). Empty = read it from the WAHA session.
+    bot_number: str = ""
 
-    # Gemini (vision + live video/voice)
+    # ---- AWS (primary AI + storage) ------------------------------------------------
+    aws_region: str = "ap-south-1"
+    dynamodb_table: str = ""               # empty = in-memory storage (local dev)
+    s3_bucket: str = ""                    # photos, PDF guides, Transcribe input
+    # Amazon Bedrock (Converse API). Any Converse-capable model / inference profile id works,
+    # e.g. a Claude inference profile from your Bedrock console.
+    bedrock_region: str = ""               # empty = aws_region
+    bedrock_model: str = "apac.amazon.nova-pro-v1:0"        # vision + reasoning turns
+    bedrock_fast_model: str = "apac.amazon.nova-lite-v1:0"  # text-only turns, translation
+    # Amazon Nova Canvas (image generation) isn't in every region - us-east-1 has it.
+    bedrock_image_region: str = "us-east-1"
+    bedrock_image_model: str = "amazon.nova-canvas-v1:0"
+    # Voice notes: "aws" = Amazon Transcribe (STT) + Amazon Polly (TTS), "sarvam" = Sarvam AI.
+    # The other provider is used as a fallback when its key/config is present.
+    voice_provider: str = "aws"
+    polly_voice_hi: str = "Kajal"          # neural, speaks Hindi and Indian English
+    polly_voice_en: str = "Kajal"
+
+    # ---- Illustrated PDF repair guide ---------------------------------------------
+    guide_enabled: bool = True
+    guide_images: bool = True              # Nova Canvas step illustrations
+    guide_max_steps: int = 7
+
+    # ---- Optional non-AWS providers (fallbacks / live video call) ------------------
+    # Gemini: only needed for the live video call (Gemini Live) and as an LLM fallback.
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"
     gemini_live_model: str = "gemini-4-live"
     gemini_live_voice: str = "Kore"
 
-    # Groq (fast text LLM, OpenAI-compatible endpoint)
+    # Groq (OpenAI-compatible) - optional fallback LLM + web search for warranty lookup.
     groq_api_key: str = ""
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_model: str = "openai/gpt-oss-120b"
     groq_search_model: str = "groq/compound"
 
-    # Sarvam (Indian-language STT/TTS for WhatsApp voice notes)
+    # Sarvam - optional voice fallback (broader Indian-language TTS than Polly).
     sarvam_api_key: str = ""
     sarvam_stt_model: str = "saaras:v4"
     sarvam_tts_model: str = "bulbul:v4-flash"
     sarvam_tts_speaker: str = ""  # empty = model default; speaker ids are model-specific
-
-    # AWS (optional - falls back to in-memory storage when unset)
-    aws_region: str = "ap-south-1"
-    dynamodb_table: str = ""
-    s3_bucket: str = ""
 
     # Agent behaviour
     diagnosis_confidence_threshold: float = 0.75
@@ -49,8 +69,12 @@ class Settings(BaseSettings):
     live_camera_watch: bool = True
     live_watch_interval_seconds: float = 1.2
     live_watch_max_seconds: float = 20.0
-    # Self-chat mode: the bot sleeps until the user types the wake word, and dozes off after this.
+    # A conversation that has been silent this long starts fresh on the next message.
     active_timeout_minutes: int = 120
+
+    @property
+    def bedrock_region_name(self) -> str:
+        return self.bedrock_region or self.aws_region
 
 
 @lru_cache

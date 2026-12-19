@@ -64,7 +64,11 @@ class Case(BaseModel):
     warranty_info: str | None = None
     warranty_lookup_started: bool = False
 
-    active: bool = False             # self-chat mode: woken up with the wake word
+    # Illustrated PDF repair guide: "" -> "building" -> "sent" | "failed"
+    guide_status: str = ""
+    guide_key: str | None = None     # store media key of the last PDF
+
+    active: bool = False             # conversation in progress (resets after active_timeout_minutes)
     last_active_at: float = 0.0
 
     image_keys: list[str] = Field(default_factory=list)

@@ -33,6 +33,10 @@ def make_agent(monkeypatch, outputs):
     async def notify(chat_id, text):
         sent.append(text)
 
+    async def no_guide(case, photo=None):
+        raise RuntimeError("guide not under test")
+
+    monkeypatch.setattr(brain.guide, "build_guide", no_guide)
     return brain.Agent(MemoryStore(), notify)
 
 
@@ -46,6 +50,7 @@ def test_ask_then_verdict_then_guided_steps(monkeypatch):
         r2, c2 = await agent.handle("u@c.us", "here", (b"img2", "image/jpeg"))
         assert c2.stage == Stage.VERDICT
         assert "🟡" in r2[0] and "Risk" in r2[0]  # safety-critical -> careful DIY
+        assert "1️⃣ Step-by-step" in r2[0] and "3️⃣ New problem" in r2[0]
 
         r3, c3 = await agent.handle("u@c.us", "start")
         assert c3.stage == Stage.GUIDING and r3[1].startswith("*Step 1/")
@@ -79,5 +84,20 @@ def test_live_command_returns_link(monkeypatch):
     async def flow():
         r, _ = await agent.handle("u3@c.us", "video")
         assert "/live/" in r[0]
+
+    run(flow())
+
+
+def test_numbered_start_and_hazard_retriage(monkeypatch):
+    sparks_mid = {"reply": "careful", "hazards": ["sparks"], "step_done": False}
+    agent = make_agent(monkeypatch, [CONFIDENT, sparks_mid])
+
+    async def flow():
+        _, c = await agent.handle("u4@c.us", "chair wobbles", (b"i", "image/jpeg"))
+        assert c.stage == Stage.VERDICT
+        r, c = await agent.handle("u4@c.us", "1")  # numbered reply == start
+        assert c.stage == Stage.GUIDING and r[1].startswith("*Step 1/")
+        r, c = await agent.handle("u4@c.us", "it is sparking!")
+        assert c.stage == Stage.VERDICT and ("⛔" in r[0] or "🔴" in r[0])
 
     run(flow())

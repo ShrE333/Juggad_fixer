@@ -9,3 +9,6 @@ google-genai==2.33.0
 pyyaml==6.0.4
 boto3==1.44.23
 pytest==9.1.1
+# Illustrated PDF repair guides (WeasyPrint needs Pango - installed in the Dockerfile)
+weasyprint>=65
+pillow>=11

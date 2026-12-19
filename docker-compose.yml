@@ -1,5 +1,6 @@
 # Local / single-host run. On Easypanel, create an "App" service from ./backend
 # instead and put it in the same project as WAHA so it can reach http://waha:3000.
+# WAHA runs separately; create one session there (WAHA_SESSION) and scan it with the bot's phone.
 services:
   fixer:
     build: ./backend

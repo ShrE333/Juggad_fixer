@@ -1,40 +1,34 @@
 # 🛠️ Jugaad Fixer
 
-**An AI repair expert that lives inside your own WhatsApp, for anything broken.** It decides what you can safely fix at home and what has to go to an expert. Then it guides the repair over chat, voice notes, or a live video call.
+**An AI repair expert on WhatsApp, for anything broken.** Message the Jugaad Fixer number with a photo or a voice note (any Indian language). It decides what you can safely fix at home and what needs an expert, then guides you with an **illustrated step-by-step PDF**, guided chat repair, or a live video call.
 
-**No bot number.** You open the website and scan a QR code (or enter a pairing code). Jugaad Fixer joins your WhatsApp as a linked device and lives only in your **"Message yourself"** chat. Type **jugaad** there to wake it up, and **bye** to make it go quiet. It never reads any other chat.
+Built for the AWS **Winter Hacks** challenge. AI, voice and storage run on AWS (Bedrock, Transcribe, Polly, S3, DynamoDB, EC2). Only the live video call uses Gemini Live.
 
-Built for the Amazon **Winter Hacks** problem statement.
+> Photo of a broken mixer, phone, fan, chair, bicycle or tap → 1 to 3 questions a technician would ask → **clear, explainable verdict** → illustrated PDF guide and guided repair (or what to tell the technician, with warranty info found in the background).
 
-> Send a photo of a broken mixer, phone, fan, chair, bicycle or tap → the agent asks the 1–3 questions a technician would ask → it gives a **clear, explainable verdict** → it walks you through the fix step by step (or tells you exactly what to say to the technician, with warranty info found in the background).
+**Business-number mode:** the owner links ONE WhatsApp number to WAHA. Anyone who messages that number talks to the bot, one private conversation per sender. Groups, channels and status are ignored.
 
 ---
 
 ## The core idea: the LLM looks, the code decides
 
-The hard part of this problem is classifying a repair as *home-fixable* or *expert-only*. If you ask an LLM that directly, you get confident answers that change from run to run and can't be audited. One bad answer ("sure, open the microwave") can hurt someone.
-
-So Jugaad Fixer splits the job in two:
+If you ask an LLM directly whether a repair is safe, you get confident answers that change run to run and can't be audited. So the job is split:
 
 | Layer | Who | Job |
 |---|---|---|
-| **Perception** | Gemini (vision) / Groq (text) | Identify the object, read labels, find symptoms and hazards, and estimate the repair's **risk attributes** |
-| **Decision** | `agent/triage.py`, plain deterministic code | Turn those attributes into a verdict using safety rules that can't be argued with |
+| **Perception** | Amazon Bedrock (Nova Pro for photos, Nova Lite for text) | Identify the object, read labels, find symptoms and hazards, estimate the repair's **risk attributes** |
+| **Decision** | `agent/triage.py`, deterministic code | Turn those attributes into a verdict with safety rules that can't be argued with |
+| **Illustration** | Nova Canvas + `guide/` | Render the verdict and steps into an illustrated PDF |
 
-The decision works for **any object** because it never reasons about specific products. It scores the repair on generic dimensions:
+The decision works for **any object** because it scores generic dimensions, never specific products:
 
 - **Access depth**: `external → user_serviceable → open_casing → internal_live → sealed_system`
-- **Energy sources**: mains, stored charge (capacitors), high voltage, lithium, gas/fuel, refrigerant, pressure, spring tension, heat, blades, chemicals. Each one becomes dangerous at a certain depth.
-- **Skill & special tools**: soldering, welding or gauges push the job up a level.
-- **Safety-critical**: would a bad repair injure someone (chair, ladder, brakes, helmet)?
-- **Live hazards**: smoke, sparks, shock, gas smell → **STOP**. Swollen battery, burnt PCB, liquid inside → **EXPERT**.
-- **Warranty**: any job that involves opening the item goes to the brand when it's under warranty.
+- **Energy sources**: mains, stored charge, high voltage, lithium, gas, refrigerant, pressure, springs, heat, blades, chemicals
+- **Skill and special tools**, **safety-critical** items (chair, ladder, brakes, helmet)
+- **Live hazards**: smoke, sparks, shock, gas smell → **STOP**. Swollen battery, burnt PCB, liquid inside → **EXPERT**
+- **Warranty**: opening an item under warranty goes to the brand
 
-Output: 🟢 DIY · 🟡 DIY-carefully · 🔵 Warranty · 🔴 Expert · ⛔ Stop. Each verdict comes with a risk score, reasons, safety notes, an Amazon part link (for DIY) or a nearby repair-shop link (for expert jobs).
-
-**Curated playbooks** (`knowledge/repair_kb.yaml`) are an optional fast path. They currently cover 22 common items and 64 faults (appliances, gadgets, a chair, a bicycle, a tap, a zip). For those faults they pin the depth and supply **safety-reviewed steps**, so the LLM doesn't invent the procedure. Anything else is handled by the generic engine.
-
-Why this wins: **explainable** (every verdict lists its reasons), **testable** (`tests/test_triage.py`), **consistent** (WhatsApp and video use the same engine), and **safe by construction**.
+Output: 🟢 DIY · 🟡 DIY-carefully · 🔵 Warranty · 🔴 Expert · ⛔ Stop, with a risk score, reasons, safety notes, an Amazon part link (DIY) or a repair-shop link (expert). Curated playbooks (`knowledge/repair_kb.yaml`, 22 items, 64 faults) supply safety-reviewed steps for common faults; everything else uses the generic engine.
 
 ---
 
@@ -42,128 +36,150 @@ Why this wins: **explainable** (every verdict lists its reasons), **testable** (
 
 ```mermaid
 flowchart LR
-  U((User)) -- "jugaad" + photo / voice in own chat --> WA[WhatsApp<br/>Message yourself]
+  U((Anyone)) -- photo / voice / text --> WA[WhatsApp<br/>Jugaad Fixer number]
   WA <--> WAHA[WAHA · GOWS<br/>Easypanel on EC2]
-  WAHA -- webhook --> API[Jugaad Fixer API<br/>FastAPI on EC2]
-  API -- voice note --> SV[Sarvam STT/TTS]
-  API -- photos --> GV[Gemini Flash · vision]
-  API -- text turns --> GQ[Groq · fastest LLM]
-  API --> TR{{Triage engine<br/>deterministic}}
+  WAHA -- webhook: message --> API[Jugaad Fixer API<br/>FastAPI on EC2]
+  API -- voice note --> TR1[Amazon Transcribe]
+  API -- reply in voice --> PO[Amazon Polly]
+  API -- photo + text turns --> BR[Amazon Bedrock<br/>Nova Pro / Lite]
+  API --> TG{{Triage engine<br/>deterministic}}
+  API -- step images --> NC[Nova Canvas]
+  API --> PDF[Illustrated PDF guide]
+  PDF -- sendFile --> WAHA
   API --> DB[(DynamoDB · cases)]
-  API --> S3[(S3 · photos)]
-  API -. background .-> WR[Warranty lookup<br/>Gemini Search / Groq compound]
-  U -- scans QR on website --> SITE[Website<br/>link WhatsApp]
-  SITE -- create session + webhook --> WAHA
-  U -- types video / taps link --> WEB[Live call page<br/>camera + mic]
+  API --> S3[(S3 · photos, PDFs)]
+  API -. background .-> WR[Warranty lookup]
+  SITE[Website<br/>wa.me link + QR] --> WA
+  U -- taps video link --> WEB[Live call page<br/>camera + mic]
   WEB <-- WebSocket PCM + 1fps frames --> API
   API <-- Live API --> GL[Gemini Live<br/>native audio + video]
-  GL -- tool: assess_repair --> TR
+  GL -- tool: assess_repair --> TG
 ```
+
+| Concern | Service |
+|---|---|
+| Photo understanding, reasoning, translation | Amazon Bedrock (Nova Pro / Nova Lite, Converse API) |
+| Guide illustrations | Amazon Nova Canvas (us-east-1) |
+| Voice note to text | Amazon Transcribe (S3 in, job, delete) |
+| Text to voice note | Amazon Polly (neural, Hindi and Indian English) |
+| Cases, chat state | DynamoDB |
+| Photos, PDF guides | S3 (presigned links) |
+| Hosting | EC2 ap-south-1 (Easypanel: API + WAHA) |
+| Live video call | Gemini Live (needs `GEMINI_API_KEY`) |
+| Optional fallbacks | Sarvam (voice), Groq / Gemini (LLM) |
 
 ### Low-latency choices
-- **The webhook is acknowledged immediately.** Work runs in the background, and the user sees ✓✓ blue ticks plus "typing…" within about 1 second.
-- **Model routing**: text-only turns go to **Groq** (the fastest option), and photo turns go to **Gemini Flash**. Either one falls back to the other.
-- **Curated steps for known faults** cost no LLM call (English).
-- **Warranty lookup runs in parallel** as soon as a brand is read from a label. It doesn't block the conversation and arrives as a follow-up message.
-- **Live call**: Gemini Live native-audio model (speech-to-speech, no separate STT→LLM→TTS chain), 40 ms mic chunks, 1 fps video, instant cut-off when the user interrupts.
-- **Region `ap-south-1` (Mumbai)**, close to Indian users.
+- The webhook is acknowledged immediately; work runs in the background. Users see blue ticks and "typing…" within about a second.
+- Fast model for text-only turns, Nova Pro only when there is a photo. Curated steps cost no LLM call.
+- Warranty lookup runs in parallel and arrives as a follow-up message.
+- Live call: speech-to-speech native audio, 40 ms mic chunks, 1 fps video, instant interruption.
 
----
+## Conversation flow
 
-## How users get it: the bot lives in your own chat
+1. 📸 The user sends a photo and/or a voice note or text (any language). Voice in, voice out (first short reply).
+2. 🔍 **Diagnose**: one high-value question at a time until confidence is at least 0.75 or 4 questions were asked. Danger signs skip to a verdict.
+3. ⚖️ **Verdict card** from the triage engine, in the user's language.
+4. 📄 **Illustrated PDF guide**: steps with Nova Canvas pictures, sent to the chat as a document (`sendFile`). A stored copy is kept in S3.
+5. 🛠️ **start** → guided repair, one step at a time; photos mid-repair are checked, new hazards re-triage and stop the repair.
+6. 📹 **video** → live call link (a web page, because WhatsApp can't carry call media through WAHA). The summary is posted back to the chat. **new** starts a new problem.
 
-1. Open the website → **Connect WhatsApp** → scan the QR (WhatsApp → Settings → Linked devices → Link a device). On the same phone, use **Link with phone number** and type the 8-character code instead.
-2. The backend creates **one WAHA session per user** (`jf_xxxx`, free multi-session since WAHA 2026.6.1) with our webhook already configured, and posts a welcome message into the user's **Message yourself** chat.
-3. The user types **jugaad** in that chat → the bot wakes. **bye** or 2 hours of silence → it sleeps again (that chat is also the user's notes).
-
-**Privacy and loop safety** ([waha.py](backend/app/channels/waha.py)):
-- We subscribe to `message.any` (it includes the user's own messages). Everything that isn't the user typing in their own chat is dropped at the webhook, before any download, storage or logging. WAHA's `ignore` config also mutes groups, status, channels and broadcasts.
-- The bot's replies also show up as "from me" in that chat. They're dropped by `source == "api"`, by an invisible marker on every bot message, and by remembering the ids we sent. Without this the bot would talk to itself.
-- While the bot is asleep, media in the chat isn't even downloaded.
-
-## Video calls
-
-WhatsApp can't host the video call: WAHA can't carry call media, and the official Calling API is voice-only (Meta lists video as *"planned"*). And since the bot lives in your own chat, there's no number to call anyway. So the video call is a **web page**:
-- type **video** in the chat → you get a private link tied to your case, and a **call summary is posted back to your chat** afterwards;
-- or press **Start a video call** on the website once connected;
-- or **Try a video call** (`/call`) with no WhatsApp at all, which is good for judges and demos.
-
-The AI (Gemini Live) sees the camera at 1 fps, hears and speaks in your language, and must call `assess_repair` (the same triage engine) before giving a verdict.
-
-## Conversation flow (WhatsApp)
-
-0. 💬 The user types **jugaad** in their *Message yourself* chat (a 👀 reaction confirms it's working).
-1. 📸 The user sends a photo and/or text/voice note (any Indian language, via Sarvam).
-2. 🔍 **Diagnose**: the agent asks *one* high-value question at a time (or asks for a specific photo, e.g. the label) until its confidence is ≥ 0.75 or it has asked 4 questions. Danger signs skip straight to a verdict.
-3. ⚖️ **Verdict card** from the triage engine, translated into the user's language.
-4. 🛠️ **start** → guided repair, one step at a time. If the user sends a photo mid-repair, the agent checks it. If a new hazard appears (e.g. a swollen battery), the agent **re-triages and stops the repair**.
-5. 📹 **video** at any time → live call. 🔄 **new** → new problem. 👋 **bye** → bot sleeps.
-
-Voice notes get both a text and a voice reply (Sarvam Bulbul).
-
----
-
-## Project layout
-
-```
-backend/
-  app/
-    main.py               FastAPI app (+ /dev/chat for testing without WhatsApp)
-    runtime.py            singletons
-    config.py             env settings
-    store.py              DynamoDB + S3 (AWS) or in-memory
-    channels/waha.py      self-chat webhook (privacy + loop guards), media, voice notes, WAHA sessions
-    channels/connect.py   website API: create session, QR / pairing code, status, video link, unlink
-    web/index.html        landing page: connect WhatsApp, start video call
-    agent/
-      triage.py           ⭐ the decision engine
-      brain.py            diagnose → verdict → guide state machine
-      prompts.py          perception prompts (LLM never decides)
-      case.py             per-user case state
-      warranty.py         background warranty/service lookup
-    ai/                   gemini.py · groq.py · sarvam.py · llm.py (routing)
-    knowledge/            repair_kb.yaml playbooks + loader
-    live/session.py       Gemini Live bridge + tools (assess_repair, record_item_info, ...)
-    live/static/live.html mobile video-call page
-  tests/                  triage + conversation-flow tests
-```
-
----
+Sent as video, sticker, document or location instead? The bot answers with a short hint to send a photo or voice note.
 
 ## Run locally
 
 ```bash
 cd backend
-python -m venv .venv && .venv/Scripts/activate      # Windows (source .venv/bin/activate on Linux/macOS)
+python -m venv .venv && .venv/Scripts/activate      # source .venv/bin/activate on Linux/macOS
 pip install -r requirements.txt
-cp ../.env.example .env                             # fill GEMINI_API_KEY, GROQ_API_KEY, SARVAM_API_KEY
-pytest                                              # triage + flow tests (no API keys needed)
+cp ../.env.example .env                             # AWS creds/region for Bedrock; GEMINI_API_KEY for the live call
+pytest                                              # no API keys needed
 uvicorn app.main:app --reload
 ```
 
-Talk to the agent without WhatsApp at `http://localhost:8000/docs` → `POST /dev/chat`.
-Locally, WhatsApp linking won't work: `WAHA_URL=http://waha:3000` only resolves inside the Easypanel project. The site then says *"WhatsApp service is unreachable"* (that's expected). Point `WAHA_URL` at a WAHA you can reach to test linking locally.
-For the live page on a phone you need HTTPS. Use your Easypanel domain or `cloudflared tunnel --url http://localhost:8000`.
+Talk to the agent without WhatsApp at `http://localhost:8000/docs` → `POST /dev/chat`; fetch the case's PDF with `GET /dev/guide?chat_id=dev:local`. Locally `WAHA_URL=http://waha:3000` doesn't resolve, so the site shows the bot as unreachable (expected). For the live page on a phone use HTTPS (your Easypanel domain or `cloudflared tunnel --url http://localhost:8000`).
 
-## Deploy on AWS (Easypanel on EC2)
+## Setup
 
-1. **EC2** (`ap-south-1`, t3.small or bigger) already runs Easypanel + WAHA.
-2. In the same Easypanel project, create an **App** from this repo, build path `backend/` (Dockerfile). Add a domain (Easypanel gives HTTPS) and paste the env vars from `.env.example`. Set `WAHA_URL=http://<waha-service-name>:3000`.
-3. **DynamoDB**: create table `jugaad_fixer` with partition key `pk` (String) and TTL attribute `ttl`. **S3**: create a bucket for photos. Attach an **IAM role** to the EC2 instance with access to both, then set `DYNAMODB_TABLE` and `S3_BUCKET`.
-4. Make sure WAHA is **2026.6.1 or newer** (free multi-session) and that it can reach `PUBLIC_BASE_URL`. No manual webhook setup is needed: each user's session is created with the webhook.
-5. Open `https://<your-domain>/` → Connect WhatsApp → scan → type **jugaad** in *Message yourself*.
+### 1. WhatsApp (WAHA)
+1. Run WAHA (GOWS engine, `devlikeapro/waha:gows`) in the same Easypanel project as the API.
+2. In the WAHA dashboard create a session (e.g. `default`) and scan its QR with **the bot's phone** (WhatsApp → Linked devices).
+3. Set `WAHA_SESSION=<that name>` (and `WAHA_URL`, `WAHA_API_KEY`, `PUBLIC_BASE_URL`, `WEBHOOK_SECRET`) on the API. Optionally `BOT_NUMBER` (otherwise read from the session).
+4. Done: within 60 s the API attaches its webhook (`message`, `session.status`) to that session and keeps your other webhooks. Force it with `POST /api/admin/sync?secret=<WEBHOOK_SECRET>`.
+
+WAHA must be able to send media: the bot uses `sendFile` (PDF guide) and `sendVoice` (voice replies). The website at `/` shows a **Chat on WhatsApp** button and a QR for the `wa.me` link.
+
+### 2. AWS
+1. **EC2** (ap-south-1, t3.small or bigger) with Easypanel + WAHA; add the API as an App built from `backend/`, with a domain for HTTPS.
+2. **Bedrock → Model access**: enable **Amazon Nova Pro** and **Nova Lite** (the `apac.*` inference profiles used in ap-south-1) and, in **us-east-1**, **Nova Canvas**.
+3. **S3**: create a bucket (set `S3_BUCKET`). **DynamoDB**: table `jugaad_fixer`, partition key `pk` (String), TTL attribute `ttl` (set `DYNAMODB_TABLE`).
+4. Attach an **IAM role** to the instance with this policy (replace `BUCKET`, `ACCOUNT`, `TABLE_NAME`):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Bedrock",
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel", "bedrock:Converse"],
+      "Resource": [
+        "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
+        "arn:aws:bedrock:*:ACCOUNT:inference-profile/apac.amazon.nova-*"
+      ]
+    },
+    {
+      "Sid": "Transcribe",
+      "Effect": "Allow",
+      "Action": ["transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob", "transcribe:DeleteTranscriptionJob"],
+      "Resource": "*"
+    },
+    { "Sid": "Polly", "Effect": "Allow", "Action": "polly:SynthesizeSpeech", "Resource": "*" },
+    {
+      "Sid": "S3",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::BUCKET/*"
+    },
+    {
+      "Sid": "DynamoDB",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"],
+      "Resource": "arn:aws:dynamodb:ap-south-1:ACCOUNT:table/TABLE_NAME"
+    }
+  ]
+}
+```
+
+Transcribe reads the voice note from (and writes its transcript to) `BUCKET/transcribe/` using the caller's permissions, so the S3 statement above is enough. No bucket policy is needed.
+
+5. Paste the env vars from `.env.example` into Easypanel. Check `GET /api/diag?secret=<WEBHOOK_SECRET>`.
+
+## Project layout
+
+```
+backend/app/
+  main.py              FastAPI app, /api/diag, /dev/chat, /dev/guide
+  runtime.py           Agent(store, notify, send_file)
+  config.py  store.py  settings; DynamoDB + S3 (or in-memory)
+  channels/waha.py     webhook (1:1 only, flood guard), media, voice, notify, send_file, WAHA session sync
+  channels/site.py     website API: GET /api/bot
+  web/index.html       landing page
+  agent/               triage.py (decision engine) · brain.py (state machine) · prompts · case · warranty
+  ai/                  bedrock.py · voice.py (Transcribe/Polly, Sarvam fallback) · gemini · groq · llm routing
+  guide/               illustrated PDF guide
+  knowledge/           repair_kb.yaml playbooks
+  live/                Gemini Live bridge + mobile call page
+backend/tests/         triage, conversation, WhatsApp channel, robustness
+```
 
 ## Troubleshooting
-
-- **`GET /api/diag?secret=<WEBHOOK_SECRET>`**: one JSON view of everything the app depends on: which API keys are set, which Gemini models are *actually* in use, WAHA version, and every WAHA session with its status and whether our webhook is attached.
-- **Sessions linked from the WAHA dashboard** are picked up automatically: every 60 s the backend attaches its webhook to any WAHA session that lacks it, keeping that session's other webhooks. To do it right away: `POST /api/admin/sync?secret=<WEBHOOK_SECRET>`.
-- **Gemini model names**: if `GEMINI_MODEL` / `GEMINI_LIVE_MODEL` isn't available for your key, the backend picks the best available model and logs a warning (it used to fail silently, so the video call hung up straight away).
-- **Video call ends instantly**: the call page now shows the real reason (missing key, model, quota).
-- **Phone says "couldn't link device"**: update the WAHA image (`devlikeapro/waha:gows` or `latest`). WhatsApp rejects outdated linked-device clients.
+- **`GET /api/diag?secret=<WEBHOOK_SECRET>`**: storage, S3, Bedrock config and availability, voice provider, API keys, Gemini models in use, WAHA version, session status and whether our webhook is attached.
+- **Bot doesn't answer**: session status must be `WORKING`; check `webhook_ok` in diag and that WAHA can reach `PUBLIC_BASE_URL`.
+- **Video call ends instantly**: the call page shows the reason (missing `GEMINI_API_KEY`, model, quota).
+- **Phone says "couldn't link device"**: update the WAHA image.
 
 ## Roadmap
-- [ ] Repair history and "fixed it!" outcomes in DynamoDB → learn which verdicts were right
-- [ ] Amazon product API for real part prices/availability instead of search links
-- [ ] Book a technician (Amazon Home Services / local partners) straight from an expert verdict
-- [ ] Clean up sessions that never finished linking; per-user usage limits
-- [ ] Bedrock/Claude as an optional perception model; CloudWatch dashboards for latency per stage
+- [ ] Repair history and "fixed it!" outcomes in DynamoDB
+- [ ] Amazon product API for real part prices
+- [ ] Book a technician from an expert verdict
+- [ ] Per-user usage limits; CloudWatch latency dashboards
