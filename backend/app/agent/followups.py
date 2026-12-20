@@ -29,7 +29,7 @@ Handler = Callable[[str, str, int, float], Awaitable[None]]
 BUSY_MINUTES = 30        # user chatted this recently -> don't interrupt
 POSTPONE_S = 2 * 3600
 FINAL_OUTCOMES = ("fixed", "technician", "gave_up")
-STOP_HINT = "_Reply *stop* to turn off reminders._"
+STOP_HINT = "_Reply *stop reminders* to turn off reminders._"
 
 
 # ------------------------------------------------------------------ timing

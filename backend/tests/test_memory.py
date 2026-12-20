@@ -116,7 +116,10 @@ def test_first_time_user_gets_full_welcome(monkeypatch):
 def test_wake_word_variants_match():
     for w in ("jugaad", "jugad", "juggad", "jugaadu", "judaad", "jugaad fixer", "hi jugaad", "hello jugaad"):
         assert brain.WAKE_RE.match(w), w
-    assert not brain.WAKE_RE.match("jugaad mixer broke")
+    assert brain._wake("jugaad mixer broke") == (True, "mixer broke")      # the problem may follow the wake word
+    assert brain._wake("Hi Jugaad, my fan is slow!") == (True, "my fan is slow")
+    assert brain._wake("jugaad") == (True, "") and brain._wake("jugaadu") == (True, "")
+    assert not brain._wake("my jugaad mixer broke")[0] and not brain._wake("hello")[0]
 
 
 def test_wake_word_mid_conversation_keeps_case(monkeypatch):

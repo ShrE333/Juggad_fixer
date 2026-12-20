@@ -52,6 +52,7 @@ def make(monkeypatch, outputs=(), with_send=True, build=None):
 
     agent = brain.Agent(MemoryStore(), notify, send_file if with_send else None)
     agent.notes, agent.files = notes, files
+    run(agent.sessions.start(KEY))  # session already woken: the strict gate is tested in test_sessions.py
     return agent
 
 
@@ -85,16 +86,17 @@ def test_problem_first_message_skips_welcome(monkeypatch):
     run(flow())
 
 
-def test_stale_conversation_resets_keeping_language(monkeypatch):
+def test_old_case_starts_fresh_keeping_language(monkeypatch):
     agent = make(monkeypatch, [ASK])
 
     async def flow():
         await agent.handle_message(KEY, "chair wobbles")
         case = await agent.store.get_case(KEY)
         case.language = "hi-IN"
-        case.last_active_at = time.time() - 3 * 3600
+        case.last_active_at = time.time() - 100 * 3600   # beyond case_resume_hours
         await agent.store.save_case(case)
-        r, c = await agent.handle_message(KEY, "hello")
+        await agent.sessions.end(KEY, "test")
+        r, c = await agent.handle_message(KEY, "jugaad")
         assert c.language == "hi-IN" and c.questions_asked == 0 and "Jugaad Fixer" in r[0]
         assert r[0].startswith("TRANSLATED")
 

@@ -27,7 +27,10 @@ def _settings(monkeypatch):
                      video_ladder="bedrock,gemini").items():
         monkeypatch.setattr(s, k, v, raising=False)
     bedrock.reset_breakers()
-    w._seen_ids.clear()
+    from app import runtime
+    from app.sessions import Sessions
+
+    monkeypatch.setattr(runtime.agent, "sessions", Sessions())   # fresh de-dup / flood state
     yield
     bedrock.reset_breakers()
 
@@ -49,6 +52,9 @@ class FakeAgent:
 
     def lock(self, key):
         return _Lock()
+
+    async def accepts(self, key, text, has_media=False):
+        return True
 
     async def handle_message(self, key, text, image=None, video=None):
         self.got.append((text, image, video))
@@ -203,7 +209,10 @@ def _agent():
         pass
 
     store = MemoryStore()
-    return brain.Agent(store, notify), store
+    agent = brain.Agent(store, notify)
+    for chat in ("c1", "c2", "c3"):  # sessions already woken: the gate is tested in test_sessions.py
+        run(agent.sessions.start(chat))
+    return agent, store
 
 
 def test_brain_passes_video_only_when_present(monkeypatch):

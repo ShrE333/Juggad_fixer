@@ -8,6 +8,7 @@ Every sender is a separate conversation; `chat_id` is just an opaque key here.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -24,6 +25,7 @@ from app.agent.triage import HAZARDS, Tier, TriageInput, Verdict
 from app.ai import llm
 from app.config import get_settings
 from app.knowledge import get_device, get_fault, rag
+from app.sessions import L10N_TTL_S, Sessions
 from app.store import MemoryStore
 
 log = logging.getLogger(__name__)
@@ -38,9 +40,13 @@ NEXT = {"next", "done", "ho gaya", "hogaya", "ho gya", "aage", "agla", "✅", "�
 GUIDE = {"guide", "pdf", "/guide", "/pdf", "guide bhejo", "pdf bhejo", "send guide", "send pdf"}
 GREET = {"hi", "hii", "hello", "hey", "hola", "namaste", "namaskar", "vanakkam", "start", "help", "/help", "/start", "hi jugaad"}
 
-# "type jugaad anytime" (follow-ups) - plus the spellings people actually use.
-WAKE_RE = re.compile(r"^(?:(?:hi|hello|hey|namaste)[ ,]+)?(?:jugaad|jugad|juggad|jugaadu|judaad)(?: fixer)?$")
-OPT_OUT = {"stop", "stop reminders", "unsubscribe", "band karo", "reminders off"}
+# The wake word: the ONLY thing that opens a session. The problem may follow it ("jugaad my fan is not working").
+WAKE_RE = re.compile(
+    r"^(?:(?:hi|hello|hey|namaste)[ ,]+)?(?:jugaad|jugad|juggad|jugaadu|judaad)(?: fixer)?(?:[ ,:\-]+(?P<rest>\S.*))?$",
+    re.I | re.S,
+)
+END = {"stop", "bye", "exit", "end", "bas", "bas karo", "band karo", "khatam", "ruk jao", "stop jugaad", "bye jugaad"}
+OPT_OUT = {"stop reminders", "reminders off", "unsubscribe"}
 OPT_IN = {"start reminders", "reminders on"}
 FOLLOWUP_REPLY_TTL_S = 3 * 86400
 
@@ -60,11 +66,11 @@ WELCOME = (
     "📸 Send a *photo* of the broken thing and tell me what's wrong (text or voice note, any language).\n\n"
     "I'll tell you if it's a *safe home fix* or needs an expert - and send a step-by-step "
     "*PDF guide* with pictures of your own item.\n\n"
-    "_Type *new* anytime to start over._"
+    "_Type *new* anytime to start over. Type *stop* anytime to end the session._"
 )
 WELCOME_SHORT = (
     "📸 Send a *photo* of what's broken and tell me what's wrong (text or voice note, any language).\n\n"
-    "_Type *new* anytime to start over._"
+    "_Type *new* anytime to start over. Type *stop* anytime to end the session._"
 )
 NEW_MSG = "🔄 *New problem!* Send a photo of the broken item and tell me what's wrong."
 DONE_OPTIONS = "1️⃣ Yes, fixed 🎉\n2️⃣ Still broken\n3️⃣ New problem"
@@ -75,8 +81,10 @@ GUIDE_TIMEOUT_S = 180
 
 
 class Agent:
-    def __init__(self, store: MemoryStore, notify: Notify, send_file: SendFile | None = None) -> None:
+    def __init__(self, store: MemoryStore, notify: Notify, send_file: SendFile | None = None,
+                 sessions: Sessions | None = None) -> None:
         self.store = store
+        self.sessions = sessions or Sessions()
         self.notify = notify
         self.send_file = send_file
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -89,57 +97,100 @@ class Agent:
         return self._locks[chat_id]
 
     # ------------------------------------------------------------------ entry
+    async def accepts(self, chat_id: str, text: str, has_media: bool = False) -> bool:
+        """Cheap gate, called BEFORE seen/typing/download: should this message get any attention at all?"""
+        if await self.sessions.is_active(chat_id):
+            return True
+        if has_media:  # media never wakes the bot: a stranger's voice note or photo is not downloaded or transcribed
+            return False
+        if _wake(text)[0]:
+            return True
+        t = _DIGITS.get(_norm(text), _norm(text))
+        if t in OPT_OUT or t in ("1", "2", "3"):
+            return _followup_open((await self.store.get_profile(chat_id)).pending_followup, time.time())
+        return False
+
     async def handle_message(
         self, chat_id: str, text: str, image: tuple[bytes, str] | None = None,
         video: tuple[bytes, str] | None = None, name: str | None = None,
     ) -> tuple[list[str], Case]:
         """One inbound message from anyone. Each chat_id is its own conversation.
 
-        A video arrives with `image` = one keyframe, so the frame is stored like a photo (the PDF guide uses it).
+        Nothing happens without an active session: a chat that has not said the wake word (or answered
+        a follow-up) gets `([], case)` and no state changes. A video arrives with `image` = one keyframe,
+        so the frame is stored like a photo (the PDF guide uses it).
         `name` is the sender's display name when the channel knows it.
         """
-        timeout = get_settings().active_timeout_minutes * 60
+        s = get_settings()
         now = time.time()
         async with self.lock(chat_id):
             profile = await self.store.get_profile(chat_id)
+            case = await self.store.get_case(chat_id)
+            media = bool(image or video)
+            t = _norm(text)
+            t = _DIGITS.get(t, t)
+            active = await self.sessions.is_active(chat_id)
+            wake, rest = (False, "") if media else _wake(text)
+            followup = not media and _followup_open(profile.pending_followup, now)
+            if not (active or wake or (followup and (t in OPT_OUT or t in ("1", "2", "3")))):
+                return [], case  # no session, no wake word, no follow-up answer: change nothing
             profile.first_seen = profile.first_seen or now
             profile.last_seen = now
             if name and name.strip():
                 profile.name = name.strip()[:40]
-            case = await self.store.get_case(chat_id)
-            t = _norm(text)
-            t = _DIGITS.get(t, t)
-            media = bool(image or video)
             pending, profile.pending_followup = profile.pending_followup, None  # any message answers or drops it
 
-            if not media and (t in OPT_OUT or t in OPT_IN):
+            if active and not media and t in END:
+                await self.sessions.end(chat_id, "stop")
+                replies = [await self.localize(self._farewell(case), case)]
+                await self.store.save_profile(profile)
+                return replies, case
+            if active:
+                await self.sessions.touch(chat_id)
+
+            if not media and (t in OPT_OUT or t in OPT_IN):  # inside a session, or answering a follow-up
                 replies = await self._set_reminders(profile, case, t in OPT_IN)
                 await self.store.save_profile(profile)
                 return replies, case
 
             force_fresh = False
-            if pending and not media and t in ("1", "2", "3") and now - pending.get("sent_at", 0) < FOLLOWUP_REPLY_TTL_S:
+            if followup and t in ("1", "2", "3"):
                 if t == "3":  # "need help" -> a fresh conversation, welcome-back style
-                    force_fresh, t = True, "jugaad"
+                    force_fresh, t, wake, rest = True, "jugaad", True, ""
                 elif handled := await self._followup_reply(profile, pending, t, case, now):
                     replies, case = handled
+                    if not active:
+                        await self.sessions.start(chat_id)
                     await self.store.save_case(case)
                     await self.store.save_profile(profile)
                     return replies, case
+                elif not active:  # the repair is gone and nobody woke us: stay silent
+                    await self.store.save_profile(profile)
+                    return [], case
+            if not active:
+                await self.sessions.start(chat_id)  # wake word, or a "1/2/3" reply to a follow-up
 
-            cmd = None if media else self._number_command(case, t)
-            wake = not media and bool(WAKE_RE.match(t))
+            if wake and rest:  # "jugaad my fan is not working": a new problem, answered right away
+                text, t = rest, _norm(rest)
+            cmd = None if media or (wake and rest) else self._number_command(case, t)
             is_reset = (t in RESET or cmd == "new") and not media
-            stale = bool(case.last_active_at) and now - case.last_active_at > timeout
-            in_progress = any(x.role == "user" for x in case.history) and not stale and case.stage != Stage.DONE
-            if wake and in_progress and not force_fresh:  # "jugaad" mid-repair: keep the case
-                case.last_active_at = now
-                what = case.device.item or "repair"
-                replies = [await self.localize(f"👋 I'm here - let's continue with your {what}.", case)]
-                await self.store.save_case(case)
-                await self.store.save_profile(profile)
-                return replies, case
-            fresh = (not case.history) or stale or is_reset or force_fresh or wake or (case.stage == Stage.DONE and media)
+            in_progress = any(x.role == "user" for x in case.history) and case.stage != Stage.DONE
+            if wake and not rest and in_progress and not force_fresh:
+                if active:  # "jugaad" mid-repair: keep the case
+                    msg = f"👋 I'm here - let's continue with your {case.device.item or 'repair'}."
+                elif case.last_active_at and now - case.last_active_at <= s.case_resume_hours * 3600:
+                    who = f", {profile.name}" if profile.name else ""
+                    msg = (f"👋 Welcome back{who}! Let's continue with your *{case.device.item or 'repair'}* "
+                           "- or type *new* for a different problem.")
+                else:
+                    msg = ""
+                if msg:
+                    case.active, case.last_active_at = True, now
+                    replies = [await self.localize(msg, case)]
+                    await self.store.save_case(case)
+                    await self.store.save_profile(profile)
+                    return replies, case
+            fresh = (not case.history) or is_reset or force_fresh or wake or (case.stage == Stage.DONE and media)
             if fresh:
                 case = Case(chat_id=chat_id, language=case.language if case.history else (profile.language or case.language),
                             reply_in_voice=case.reply_in_voice)
@@ -152,7 +203,7 @@ class Agent:
                     case.image_keys.append(await self.store.put_media(chat_id, image[0], image[1]))
                 if video:
                     await self.store.put_media(chat_id, video[0], video[1], ".mp4")
-                replies = await self._route(case, text or "", image, t, cmd, video, profile, wake)
+                replies = await self._route(case, text or "", image, t, cmd, video, profile, wake and not rest)
             await self._sync_repair(profile, case)
             profile.language = case.language
             await self.store.save_case(case)
@@ -163,6 +214,48 @@ class Agent:
         if start_guide:
             self._spawn(self._deliver_guide(chat_id))
         return replies, case
+
+    @staticmethod
+    def _farewell(case: Case) -> str:
+        item = case.device.item if any(x.role == "user" for x in case.history) else ""
+        if item:
+            return f"👋 Session ended. I'll remember your *{item}* - type *jugaad* anytime to continue."
+        return "👋 Session ended. Type *jugaad* anytime to continue."
+
+    # ------------------------------------------------------------ session sweeper
+    async def sweep_sessions(self, now: float | None = None) -> int:
+        """End sessions idle past the timeout and tell each user once. Returns how many ended."""
+        s, ended = get_settings(), 0
+        for chat_id in await self.sessions.expired(now):
+            async with self.lock(chat_id):
+                if not await self.sessions.is_expired(chat_id, now):
+                    continue  # the user wrote in the meantime
+                case = await self.store.get_case(chat_id)
+                if case.guide_status == "building":  # we're still working for them: that is activity
+                    await self.sessions.touch(chat_id, now)
+                    continue
+                if not await self.sessions.end(chat_id, "timeout"):
+                    continue  # someone else (stop, another worker) ended it first
+                profile = await self.store.get_profile(chat_id)
+            ended += 1
+            if s.session_end_notice:
+                item = case.device.item if any(x.role == "user" for x in case.history) else ""
+                msg = (f"⏸️ Session ended after {s.session_timeout_minutes} minutes of quiet. "
+                       "Type *jugaad* to continue" + (f" - I'll remember your *{item}*." if item else "."))
+                lang = Case(chat_id=chat_id, language=profile.language or case.language)
+                try:
+                    await self.notify(chat_id, await self.localize(msg, lang))
+                except Exception:
+                    log.exception("session-end notice failed")
+        return ended
+
+    async def run_sessions(self, interval: float = 45) -> None:
+        while True:
+            try:
+                await self.sweep_sessions()
+            except Exception:
+                log.exception("session sweeper error")
+            await asyncio.sleep(interval)
 
     async def handle(
         self, chat_id: str, text: str, image: tuple[bytes, str] | None = None, video: tuple[bytes, str] | None = None
@@ -517,14 +610,16 @@ class Agent:
                     case.guide_status = "failed"
                     await self.store.save_case(case)
             await self.notify(chat_id, await self.localize(APOLOGY, case))
+            await self.sessions.touch(chat_id)
             return
 
-        if not g.pdf:
-            await self.notify(chat_id, await self._steps_text(g.steps, case))
-            return
-        if self.send_file is None:
-            return
-        await self._send_pdf(case, g.pdf, g.filename, g.caption, g.steps)
+        try:
+            if not g.pdf:
+                await self.notify(chat_id, await self._steps_text(g.steps, case))
+            elif self.send_file is not None:
+                await self._send_pdf(case, g.pdf, g.filename, g.caption, g.steps)
+        finally:
+            await self.sessions.touch(chat_id)  # delivering the guide counts as activity (never revives an ended session)
 
     async def _send_pdf(self, case: Case, pdf: bytes, filename: str, caption: str, steps: list[str] | None = None) -> None:
         chat_id = case.chat_id
@@ -568,9 +663,14 @@ class Agent:
     async def localize(self, text: str, case: Case) -> str:
         if case.language.startswith("en"):
             return text
+        key = f"jf:l10n:{case.language}:{hashlib.sha1(text.encode()).hexdigest()}"  # fixed messages: save free-tier quota
+        if cached := await self.sessions.cache_get(key):
+            return cached
         try:
-            out = await llm.generate_text(prompts.LOCALIZE_SYSTEM, f"Target language: {case.language}\n\n{text}")
-            return out.strip() or text
+            out = (await llm.generate_text(prompts.LOCALIZE_SYSTEM, f"Target language: {case.language}\n\n{text}")).strip()
+            if out:
+                await self.sessions.cache_set(key, out, L10N_TTL_S)
+            return out or text
         except Exception as e:
             log.warning("localize failed: %s", e)
             return text
@@ -622,6 +722,19 @@ def _video_kw(video: tuple[bytes, str] | None) -> dict:
 
 def _norm(text: str | None) -> str:
     return (text or "").strip().lower().rstrip("!.")
+
+
+def _wake(text: str | None) -> tuple[bool, str]:
+    """(is the wake word, the problem that follows it - original casing, "" when none)."""
+    m = WAKE_RE.match((text or "").strip().rstrip("!."))
+    if not m:
+        return False, ""
+    return True, (m.group("rest") or "").strip()
+
+
+def _followup_open(pending: dict | None, now: float) -> bool:
+    """A follow-up we sent is still waiting for its 1/2/3 answer."""
+    return bool(pending) and now - pending.get("sent_at", 0) < FOLLOWUP_REPLY_TTL_S
 
 
 def _is_diy(case: Case) -> bool:

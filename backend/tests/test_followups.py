@@ -92,11 +92,12 @@ def test_no_followups_for_non_whatsapp_or_stop_or_optout(monkeypatch):
     agent = make(monkeypatch, [CONFIDENT, {**CONFIDENT, "hazards": ["smoke_or_fire"]}, CONFIDENT])
 
     async def flow():
+        await agent.sessions.start("u@c.us")
         await verdict_flow(agent, "u@c.us")
         assert await pending(agent) == []
         await agent.handle_message(KEY, "it is smoking", IMG)
         assert await pending(agent) == []
-        await agent.handle_message(KEY, "stop")
+        await agent.handle_message(KEY, "stop reminders")
         await agent.handle_message(KEY, "new")
         await verdict_flow(agent)
         assert await pending(agent) == []
@@ -321,12 +322,12 @@ def test_opt_out_and_in(monkeypatch):
     async def flow():
         await verdict_flow(agent)
         assert len(await pending(agent)) == 3
-        r, _ = await agent.handle_message(KEY, "Stop")
+        r, _ = await agent.handle_message(KEY, "Stop reminders")
         assert "no more reminders" in r[0] and "*jugaad*" in r[0]
         assert (await agent.store.get_profile(KEY)).followups_opt_out and await pending(agent) == []
         r, _ = await agent.handle_message(KEY, "start reminders")
         assert "back on" in r[0] and not (await agent.store.get_profile(KEY)).followups_opt_out
-        await agent.handle_message(KEY, "band karo")
+        await agent.handle_message(KEY, "unsubscribe")
         assert (await agent.store.get_profile(KEY)).followups_opt_out
 
     run(flow())

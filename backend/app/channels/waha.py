@@ -3,6 +3,9 @@
 One WAHA session (settings.waha_session) is the Jugaad Fixer number. Anyone who messages it
 talks to the bot; every sender gets their own conversation, keyed "wa:<session>:<chat id>".
 
+Strict gate: a chat without an active session (started by the wake word) is ignored completely - no reply,
+no blue ticks, no typing indicator, no media download, nothing stored. See Agent.accepts.
+
 Privacy: groups, channels, status and broadcasts are dropped on arrival (logged without numbers
 or message text). Webhook events: "message" (incoming only) and "session.status".
 """
@@ -13,7 +16,6 @@ import asyncio
 import base64
 import logging
 import time
-from collections import deque
 from urllib.parse import urlparse
 
 import httpx
@@ -29,12 +31,11 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 _http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
-_seen_ids: deque[str] = deque(maxlen=5000)   # WAHA may redeliver webhooks
-_flood: dict[str, deque[float]] = {}          # chat id -> recent message times
 _voice_tasks: set[asyncio.Task] = set()       # keep refs so voice replies aren't garbage-collected
-FLOOD_LIMIT, FLOOD_WINDOW_S = 15, 60.0
+FLOOD_LIMIT = 15   # messages per chat per minute
 WEBHOOK_EVENTS = ["message", "session.status"]
 USER_SUFFIXES = ("@c.us", "@lid", "@s.whatsapp.net")
+MEDIA_KINDS = ("image", "video", "ptt", "audio", "sticker", "document")
 
 HINT_MEDIA = "📸 Please send a *photo* or a short *video* of the problem, or describe it in a message or voice note."
 HINT_VIDEO_FAIL = "🎥 I couldn't open that video. Please send a shorter clip (under a minute), or a *photo* instead."
@@ -222,18 +223,14 @@ def _is_user_chat(jid: str) -> bool:
     return jid.endswith(USER_SUFFIXES)
 
 
-def _flooding(chat_id: str) -> bool:
-    now = time.time()
-    q = _flood.setdefault(chat_id, deque())
-    while q and now - q[0] > FLOOD_WINDOW_S:
-        q.popleft()
-    if len(q) >= FLOOD_LIMIT:
-        return True
-    q.append(now)
-    if len(_flood) > 5000:   # keep memory bounded
-        for k in [k for k, v in _flood.items() if not v or now - v[-1] > FLOOD_WINDOW_S]:
-            _flood.pop(k, None)
-    return False
+def _sessions():
+    from app.runtime import agent  # lazy: runtime imports this module
+
+    return agent.sessions
+
+
+async def _flooding(chat_id: str) -> bool:
+    return await _sessions().flooding(chat_id, FLOOD_LIMIT)
 
 
 @router.post("/webhook/waha")
@@ -260,11 +257,9 @@ async def waha_webhook(request: Request, background: BackgroundTasks, secret: st
         log.info("dropped non-1:1 message (%s)", chat_id.split("@")[-1] or "?")
         return {"ok": True}
     msg_id = payload.get("id")
-    if msg_id in _seen_ids:
+    if msg_id and not await _sessions().first_time(msg_id):   # WAHA may redeliver webhooks
         return {"ok": True}
-    if msg_id:
-        _seen_ids.append(msg_id)
-    if _flooding(chat_id):
+    if await _flooding(chat_id):
         log.info("flood guard: ignoring a message")
         return {"ok": True}
     background.add_task(_handle_message, session, payload)  # ack instantly; WAHA must not wait on the LLM
@@ -328,6 +323,12 @@ async def _handle_message(session: str, payload: dict) -> None:
     image, video, was_voice = None, None, False
     typing_task: asyncio.Task | None = None
 
+    # The gate runs BEFORE anything visible or costly: no sendSeen, typing, download or transcription for a chat
+    # that has no session (voice notes, photos and videos never wake the bot).
+    if not await agent.accepts(key, text, bool(payload.get("hasMedia")) or kind in MEDIA_KINDS):
+        log.info("ignored message (no session)")
+        return
+
     try:
         await waha.send_seen(session, chat_id)
         await waha.typing(session, chat_id, True)
@@ -370,7 +371,7 @@ async def _handle_message(session: str, payload: dict) -> None:
 
         kw = {"name": sender} if (sender := sender_name(payload)) else {}  # only when known: keeps 4-arg stand-ins working
         replies, case = await agent.handle_message(key, text, image, video=video, **kw)
-        if not case:
+        if not case or not replies:
             return
 
         if was_voice != case.reply_in_voice:  # mirror the user's medium

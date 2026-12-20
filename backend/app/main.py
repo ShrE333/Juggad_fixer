@@ -20,7 +20,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # Keep the WAHA session wired to our webhook.
-    tasks = [asyncio.create_task(waha.sync_loop()), asyncio.create_task(agent.followups.run())]
+    tasks = [asyncio.create_task(waha.sync_loop()), asyncio.create_task(agent.followups.run()),
+             asyncio.create_task(agent.run_sessions())]
     yield
     for t in tasks:
         t.cancel()
@@ -70,6 +71,7 @@ async def diag(secret: str = "") -> dict:
         "s3_bucket": bool(s.s3_bucket),
         "voice_provider": s.voice_provider,
         "ladders": {**llm.ladders_state(), **voice.ladders_state()},
+        "redis": await agent.sessions.diag(),
     }
     bedrock_info: dict = {
         "region": s.bedrock_region_name, "model": s.bedrock_model, "fast_model": s.bedrock_fast_model,

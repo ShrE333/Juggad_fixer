@@ -321,6 +321,9 @@ def _sent_by_handle(monkeypatch, exc):
         def lock(self, k):
             raise AssertionError
 
+        async def accepts(self, *a):
+            return True
+
         async def handle_message(self, *a, **k):
             raise exc
 

@@ -18,8 +18,10 @@ def _clean(monkeypatch):
     s = get_settings()
     monkeypatch.setattr(s, "webhook_secret", "")
     monkeypatch.setattr(s, "waha_session", "default")
-    w._seen_ids.clear()
-    w._flood.clear()
+    from app import runtime
+    from app.sessions import Sessions
+
+    monkeypatch.setattr(runtime.agent, "sessions", Sessions())   # fresh de-dup / flood state
 
 
 def _event(frm="919811111111@c.us", mid="m1", session="default", from_me=False, event="message", **extra):
@@ -146,6 +148,9 @@ class FakeAgent:
 
     def lock(self, key):
         return _Lock()
+
+    async def accepts(self, key, text, has_media=False):
+        return True
 
     async def handle_message(self, key, text, image=None, video=None):
         self.got.append((key, text, image))

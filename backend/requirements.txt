@@ -13,3 +13,5 @@ pytest==9.1.1
 weasyprint>=65
 pillow>=11
 tzdata
+# Optional session/cache store (REDIS_URL)
+redis>=5

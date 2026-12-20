@@ -242,6 +242,8 @@ flowchart LR
 
 ## Conversation flow
 
+**Strict sessions (the bot runs on a personal number):** nobody gets *any* response - no reply, no blue ticks, no typing - until they type **jugaad** (or "jugaad my fan is not working"). **stop** / bye / bas / band karo ends the session; 15 minutes of silence ends it too, with one short note. Sessions end, memory doesn't: "jugaad" within 3 days resumes the unfinished repair, and past repairs stay in the user's profile. Photos, videos and voice notes never wake the bot (a stranger's media is never downloaded). The only exception is a 1/2/3 reply to a day-1/3/7 follow-up. Settings: `SESSION_TIMEOUT_MINUTES`, `SESSION_END_NOTICE`, `CASE_RESUME_HOURS`.
+
 1. 📸 The user sends a photo and/or a voice note or text (any language). Voice in, voice out (first short reply).
 2. 🔍 **Diagnose**: one high-value question at a time until confidence is at least 0.75 or 4 questions were asked. Danger signs skip to a verdict.
 3. ⚖️ **Verdict card** from the triage engine, in the user's language.
@@ -249,7 +251,10 @@ flowchart LR
 5. 🛠️ **start** → guided repair, one step at a time; photos mid-repair are checked, new hazards re-triage and stop the repair.
 6. 📹 **video** → live call link (a web page, because WhatsApp can't carry call media through WAHA). The summary is posted back to the chat. **new** starts a new problem.
 
-Sent as video, sticker, document or location instead? The bot answers with a short hint to send a photo or voice note.
+Inside a session, a sticker, document or location gets a short hint to send a photo, video or voice note.
+
+### Redis (optional, recommended)
+`REDIS_URL` holds live sessions (`jf:sess:*`, auto-expiring), webhook de-dup (`jf:seen:*`), the flood guard (`jf:flood:*`) and a 30-day translation cache (`jf:l10n:*`) that saves free-tier AI quota. On Easypanel: add a **Redis** service in the same project and set `REDIS_URL=redis://default:<password>@<redis-service-name>:6379`. Without it (or if Redis is down) the app uses in-memory state; sessions then reset on restart, but cases and memory live in DynamoDB either way. `/api/diag` shows `redis.connected` and `active_sessions`.
 
 ## Run locally
 

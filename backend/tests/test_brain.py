@@ -37,7 +37,10 @@ def make_agent(monkeypatch, outputs):
         raise RuntimeError("guide not under test")
 
     monkeypatch.setattr(brain.guide, "build_guide", no_guide)
-    return brain.Agent(MemoryStore(), notify)
+    agent = brain.Agent(MemoryStore(), notify)
+    for chat in ("u@c.us", "u2@c.us", "u3@c.us", "u4@c.us"):  # sessions already woken: the gate is tested elsewhere
+        run(agent.sessions.start(chat))
+    return agent
 
 
 def test_ask_then_verdict_then_guided_steps(monkeypatch):

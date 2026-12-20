@@ -111,7 +111,14 @@ class Settings(BaseSettings):
     live_watch_max_checks: int = 8         # vision checks per watch (each one costs a Gemini request)
     live_watch_max_seconds: float = 20.0
     # A conversation that has been silent this long starts fresh on the next message.
-    active_timeout_minutes: int = 120
+    active_timeout_minutes: int = 120      # legacy; sessions now use session_timeout_minutes
+    # ---- Sessions (strict wake word) ----------------------------------------------
+    # Nobody gets ANY response (no reply, no blue ticks, no typing) until they type the wake word.
+    session_timeout_minutes: int = 15      # an active session ends after this much silence
+    session_end_notice: bool = True        # tell the user when their session times out
+    case_resume_hours: int = 72            # "jugaad" within this window resumes the unfinished repair
+    # Redis (optional): live sessions, webhook de-dup, flood guard, translation cache. Empty = in-memory.
+    redis_url: str = ""
 
     @property
     def bedrock_region_name(self) -> str:
