@@ -3,172 +3,290 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#15233B">
+<meta name="theme-color" content="#0D0C0A">
 <title>Jugaad Fixer Live</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700&family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=JetBrains+Mono:wght@400..700&family=Tiro+Devanagari+Hindi&display=swap" rel="stylesheet">
 <style>
-  :root {
-    --ink: #15233B; --paper: #FBF7EF; --sand: #F3EBDC; --gold: #F2A007; --rust: #A34F00;
-    --bg: #FBF7EF; --surface: #ffffff; --head: #15233B; --text: #3D4A5C; --line: #E4D9C3; --accent-text: #A34F00; --danger: #B3261E;
-    --f-head: "Bricolage Grotesque", "DM Sans", system-ui, sans-serif;
-    --f-body: "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    --f-hi: "Baloo 2", "Noto Sans Devanagari", system-ui, sans-serif;
-    --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px);
-    --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
-    --ctrl-h: calc(118px + var(--sb));
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) { --bg: #15233B; --surface: #1F3252; --head: #FBF7EF; --text: #C9D3E0; --line: #324767; --accent-text: #F2A007; --danger: #FF8A80; }
-  }
-  :root[data-theme="dark"] { --bg: #15233B; --surface: #1F3252; --head: #FBF7EF; --text: #C9D3E0; --line: #324767; --accent-text: #F2A007; --danger: #FF8A80; }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; background: var(--bg); color: var(--text); font: 400 16px/1.5 var(--f-body); overflow: hidden; -webkit-text-size-adjust: 100%; }
-  h1, h2, h3 { font-family: var(--f-head); color: var(--head); line-height: 1.15; }
-  [hidden] { display: none !important; }
-  :focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; border-radius: 8px; }
-  button { font: inherit; }
-  svg { display: block; }
+/* ============ Tokens ============ */
+:root {
+  --bg: #0D0C0A; --bg-2: #11100D; --panel: #141310; --panel-2: #1A1915; --panel-3: #1C1A16;
+  --ink: #EDE8DF; --ink-2: #C9C2B6; --ink-3: #B8B1A4; --mute: #9A9386; --faint: #6E685D;
+  --line: rgba(237,232,223,.12); --line-8: rgba(237,232,223,.08); --line-16: rgba(237,232,223,.16);
+  --accent: #FFB21A; --red: #FF3B5C;
+  --v-diy: #5BD68A; --v-careful: #F5C542; --v-warranty: #6AB0FF; --v-expert: #FF7A4D; --v-stop: #FF3B5C;
+  --paper: #EDE8DF; --paper-ink: #0D0C0A; --paper-body: #2A2620; --paper-mute: #4A463E;
+  --f-display: "Archivo", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --f-hi: "Tiro Devanagari Hindi", "Noto Serif Devanagari", serif;
+  --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px);
+  --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--ink); font: 400 17px/1.6 var(--f-display); overflow: hidden; -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+button { font: inherit; color: inherit; }
+a { color: inherit; }
+svg { display: block; }
+.display { font-family: var(--f-display); font-weight: 800; font-stretch: 125%; letter-spacing: -.035em; line-height: .92; }
+.label { font: 500 12px/1.3 var(--f-mono); text-transform: uppercase; letter-spacing: .12em; color: var(--mute); }
+.acc { color: var(--accent); }
+.mark { width: 40px; height: 40px; border-radius: 10px; background: var(--accent); color: var(--bg); display: grid; place-items: center; font: 400 24px/1 var(--f-hi); padding-top: 4px; flex: none; }
+.logo { display: inline-flex; align-items: center; gap: 12px; min-height: 44px; text-decoration: none; font: 800 20px/1 var(--f-display); font-stretch: 112%; }
 
-  /* ---------- full-screen cards (pre-call + end) ---------- */
-  .screen { position: fixed; inset: 0; z-index: 10; height: 100vh; height: 100dvh; overflow-y: auto; display: flex;
-    padding: calc(var(--st) + 20px) max(20px, var(--sr)) calc(var(--sb) + 20px) max(20px, var(--sl)); background: var(--bg); }
-  .screen::before { content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: radial-gradient(circle at 85% 8%, rgba(242,160,7,.20), transparent 45%), radial-gradient(circle at 5% 95%, rgba(242,160,7,.10), transparent 40%); }
-  .card { position: relative; margin: auto; width: 100%; max-width: 440px; text-align: center; }
-  .brand { display: inline-flex; align-items: center; gap: 10px; margin-bottom: 14px; }
-  .brand .hi { font: 700 38px/1.2 var(--f-hi); color: var(--accent-text); }
-  .brand .mark { width: 34px; height: 34px; border-radius: 11px; background: var(--ink); color: var(--gold); display: grid; place-items: center; }
-  .brand .mark svg { width: 21px; height: 21px; }
-  .card h1 { font-size: clamp(28px, 8vw, 36px); font-weight: 800; margin-bottom: 8px; }
-  .card .lead { margin-bottom: 22px; font-size: 17px; }
-  .how { list-style: none; text-align: left; display: grid; gap: 10px; margin: 0 0 24px; }
-  .how li { display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 10px 14px 10px 10px; font-size: 15.5px; }
-  .how .n { width: 40px; height: 40px; border-radius: 12px; background: var(--ink); color: var(--gold); display: grid; place-items: center; }
-  .how .n svg { width: 22px; height: 22px; }
-  .how b { color: var(--head); }
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; width: 100%; border: 2px solid transparent; border-radius: 999px; cursor: pointer;
-    padding: 14px 26px; font: 700 18px/1.1 var(--f-body); text-decoration: none; }
-  .btn svg { width: 24px; height: 24px; }
-  .btn.primary { background: var(--gold); color: var(--ink); box-shadow: 0 6px 0 #B97800, 0 12px 24px rgba(242,160,7,.35); }
-  .btn.primary:active { transform: translateY(4px); box-shadow: 0 2px 0 #B97800; }
-  .btn.primary:disabled { opacity: .6; cursor: default; }
-  .btn.ghost { background: transparent; color: var(--head); border-color: var(--head); min-height: 52px; font-size: 16px; }
-  .btn + .btn { margin-top: 16px; }
-  .fine { margin-top: 16px; font-size: 13.5px; }
-  .hint { text-align: left; background: var(--surface); border: 2px solid var(--danger); border-radius: 16px; padding: 14px 16px; margin: 0 0 18px; font-size: 14.5px; }
-  .hint strong { display: block; color: var(--head); font-size: 16px; margin-bottom: 4px; }
-  .hint details { margin-top: 8px; }
-  .hint summary { cursor: pointer; font-weight: 700; color: var(--head); min-height: 44px; display: flex; align-items: center; }
-  .hint ol { padding-left: 20px; margin: 2px 0 8px; }
-  .icon-big { width: 76px; height: 76px; border-radius: 24px; background: var(--ink); color: var(--gold); display: grid; place-items: center; margin: 0 auto 16px; }
-  .icon-big svg { width: 40px; height: 40px; }
-  .icon-big.bad { background: var(--danger); color: #fff; }
-  #endMsg { margin: 8px auto 22px; max-width: 36ch; font-size: 17px; }
+/* Buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 56px; padding: 0 28px; border-radius: 999px; border: 1px solid transparent; cursor: pointer;
+  font: 700 18px/1 var(--f-display); text-decoration: none; white-space: nowrap; }
+.btn svg { width: 22px; height: 22px; }
+.btn.primary { background: var(--accent); color: var(--bg); }
+.btn.primary:hover { background: #FFC24D; }
+.btn.primary:disabled { opacity: .6; cursor: default; }
+.btn.ghost { border-color: var(--line-16); color: var(--ink); background: transparent; }
+.btn.ghost:hover { border-color: rgba(237,232,223,.4); }
 
-  /* ---------- in-call ---------- */
-  .call { position: fixed; inset: 0; z-index: 1; height: 100vh; height: 100dvh; display: grid; grid-template-columns: 1fr; background: #0A1426; color: #FBF7EF; }
-  .stage { position: relative; overflow: hidden; background: #000; min-height: 0; grid-area: 1 / 1; }
-  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
-  .stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; opacity: 0; box-shadow: inset 0 0 0 5px var(--gold), inset 0 0 40px rgba(242,160,7,.55); transition: opacity .3s; }
-  .stage.watching::after { opacity: 1; animation: ring 1.6s ease-in-out infinite; }
-  @keyframes ring { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+/* ============ Full-screen pages (start + end) ============ */
+.screen { position: fixed; inset: 0; z-index: 10; height: 100vh; height: 100dvh; overflow-y: auto; background: var(--bg);
+  padding: calc(var(--st) + 24px) max(40px, var(--sr)) calc(var(--sb) + 32px) max(40px, var(--sl)); }
+@media (max-width: 640px) { .screen { padding-left: max(20px, var(--sl)); padding-right: max(20px, var(--sr)); } }
 
-  .top { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; align-items: center; gap: 10px;
-    padding: calc(var(--st) + 12px) max(14px, var(--sr)) 26px max(14px, var(--sl)); background: linear-gradient(rgba(10,20,38,.72), rgba(10,20,38,0)); }
-  .pill { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 14px; border-radius: 999px; background: rgba(21,35,59,.88); color: #FBF7EF; font-weight: 700; font-size: 14.5px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 0 0 1.5px rgba(251,247,239,.25); }
-  .pill .dot { width: 10px; height: 10px; border-radius: 50%; background: #8E9CB1; flex: none; }
-  .pill[data-state="connecting"] .dot { background: var(--gold); animation: blink 1s infinite; }
-  .pill[data-state="listening"] .dot { background: #5FD38A; box-shadow: 0 0 0 4px rgba(95,211,138,.28); }
-  .pill[data-state="speaking"] { background: var(--gold); color: var(--ink); }
-  .pill[data-state="speaking"] .dot { background: var(--ink); animation: blink .8s infinite; }
-  .pill[data-state="watching"] { background: var(--gold); color: var(--ink); animation: pillpulse 1.6s ease-in-out infinite; }
-  .pill[data-state="watching"] .dot, .pill[data-state="done"] .dot { display: none; }
-  .pill[data-state="done"] { background: #23703A; color: #fff; }
-  @keyframes blink { 50% { opacity: .35; } }
-  @keyframes pillpulse { 50% { box-shadow: 0 0 0 6px rgba(242,160,7,.35); } }
-  .item { margin-left: auto; min-width: 0; max-width: 45%; font-weight: 700; font-size: 15px; color: #FBF7EF; text-shadow: 0 1px 3px rgba(0,0,0,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Start */
+.start-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 1320px; margin: 0 auto; }
+.back { display: inline-flex; align-items: center; min-height: 44px; font: 500 12.5px/1 var(--f-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--ink-2); text-decoration: none; }
+.back:hover { color: var(--accent); }
+.start-g { display: grid; grid-template-columns: minmax(0, 1fr) 600px; grid-template-areas: "copy panel"; gap: 60px; align-items: center; max-width: 1320px; margin: 48px auto 0; min-height: calc(100% - 140px); }
+.copy { grid-area: copy; }
+.copy .label { color: var(--accent); display: block; margin-bottom: 22px; }
+.copy h1 { font-size: clamp(52px, 6vw, 88px); }
+.copy .lead { color: var(--ink-2); font-size: 18px; max-width: 500px; margin-top: 26px; }
+.how { list-style: none; margin: 34px 0 36px; max-width: 500px; border-top: 1px solid var(--line); }
+.how li { display: grid; grid-template-columns: 56px 1fr; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 16px; color: var(--ink-3); }
+.how li span { font: 400 13px/1.9 var(--f-mono); color: var(--mute); }
+.how b { color: var(--ink); font-weight: 700; }
+.copy .btn { min-width: 280px; }
+.fine { margin-top: 18px; font: 400 12.5px/1.5 var(--f-mono); color: var(--mute); }
+.vf { grid-area: panel; position: relative; height: 600px; border-radius: 24px; border: 1px solid var(--line); background: var(--panel); overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding: 34px 44px 72px; }
+.vf .word { position: absolute; top: 40px; left: 50%; transform: translateX(-50%); font: 400 220px/1.2 var(--f-hi); color: transparent; -webkit-text-stroke: 1px rgba(237,232,223,.1); white-space: nowrap; pointer-events: none; }
+.vf dl { position: relative; display: grid; grid-template-columns: 140px 1fr; font: 400 13px/1 var(--f-mono); text-transform: uppercase; letter-spacing: .1em; border-top: 1px solid var(--line); }
+.vf dt, .vf dd { padding: 16px 0; border-bottom: 1px solid var(--line); }
+.vf dt { color: var(--mute); } .vf dd { color: var(--ink-2); }
+.corners i { position: absolute; width: 48px; height: 48px; border: 0 solid rgba(255,255,255,.55); transition: border-color .3s; }
+.corners i:nth-child(1) { top: 24px; left: 24px; border-top-width: 2px; border-left-width: 2px; border-top-left-radius: 8px; }
+.corners i:nth-child(2) { top: 24px; right: 24px; border-top-width: 2px; border-right-width: 2px; border-top-right-radius: 8px; }
+.corners i:nth-child(3) { bottom: 24px; left: 24px; border-bottom-width: 2px; border-left-width: 2px; border-bottom-left-radius: 8px; }
+.corners i:nth-child(4) { bottom: 24px; right: 24px; border-bottom-width: 2px; border-right-width: 2px; border-bottom-right-radius: 8px; }
+.hint { grid-area: panel; align-self: end; margin: 0 24px 24px; position: relative; z-index: 2; background: var(--paper); color: var(--paper-body); border-radius: 20px; padding: 20px 22px; font-size: 15px; line-height: 1.5; border-left: 4px solid var(--red); }
+.hint strong { display: block; color: var(--paper-ink); font-size: 18px; margin-bottom: 4px; }
+.hint details { margin-top: 6px; }
+.hint summary { cursor: pointer; font-weight: 700; color: var(--paper-ink); min-height: 44px; display: flex; align-items: center; }
+.hint ol { padding-left: 20px; margin: 0 0 6px; }
+@media (max-width: 1100px) {
+  .start-g { grid-template-columns: 1fr; grid-template-areas: "copy" "hint"; gap: 24px; margin-top: 32px; min-height: 0; }
+  .vf { display: none; }
+  .hint { grid-area: hint; margin: 0; max-width: 500px; }
+}
+@media (max-width: 640px) { .copy .btn { width: 100%; min-width: 0; } }
 
-  .controls { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; display: flex; justify-content: center; align-items: flex-start; gap: clamp(18px, 7vw, 34px);
-    padding: 28px max(16px, var(--sr)) calc(var(--sb) + 16px) max(16px, var(--sl)); background: linear-gradient(rgba(10,20,38,0), rgba(10,20,38,.85)); }
-  .ctl { display: flex; flex-direction: column; align-items: center; gap: 6px; background: none; border: 0; color: #FBF7EF; cursor: pointer; min-width: 64px; font-size: 13px; font-weight: 500; }
-  .ctl .c { width: 64px; height: 64px; border-radius: 50%; background: rgba(251,247,239,.2); border: 1.5px solid rgba(251,247,239,.35); display: grid; place-items: center; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-  .ctl svg { width: 28px; height: 28px; }
-  .ctl[aria-pressed="true"] .c { background: #FBF7EF; color: var(--ink); }
-  .ctl.end .c { background: #D93025; border-color: #D93025; color: #fff; }
-  .ctl .slash { display: none; }
-  .ctl[aria-pressed="true"] .slash { display: block; }
-  .ctl:active .c { transform: scale(.94); }
+/* End */
+.end { display: flex; }
+.end-in { position: relative; z-index: 1; margin: auto; width: 100%; max-width: 640px; display: flex; flex-direction: column; min-height: 100%; padding-top: 8vh; }
+.end-in h1 { font-size: clamp(44px, 9vw, 80px); margin-top: 18px; }
+#endMsg { font-size: 20px; color: var(--ink-2); margin-top: 24px; max-width: 34ch; }
+.summary { margin-top: 36px; border: 1px solid var(--line); border-radius: 20px; background: rgba(20,19,16,.85); padding: 22px; }
+.summary .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.summary .tier { display: flex; align-items: center; gap: 12px; margin-top: 18px; font: 700 22px/1.2 var(--f-display); }
+.summary .risk { font: 400 14px/1 var(--f-mono); color: var(--ink-3); white-space: nowrap; }
+.summary p { margin-top: 12px; color: var(--ink-2); font-size: 17px; line-height: 1.45; }
+.sq { width: 12px; height: 12px; border-radius: 2px; background: var(--c, var(--mute)); flex: none; display: inline-block; }
+.end-btns { display: flex; flex-direction: column; gap: 12px; margin-top: auto; padding-top: 40px; }
+.end-btns .btn { width: 100%; }
+.end-btns .btn.ghost { order: 2; }
+.end .wm { position: fixed; right: -60px; bottom: 10vh; font: 400 360px/1.2 var(--f-hi); color: transparent; -webkit-text-stroke: 1px rgba(237,232,223,.08); pointer-events: none; }
 
-  /* panel: captions + verdict */
-  .panel { position: absolute; left: 0; right: 0; bottom: var(--ctrl-h); z-index: 3; display: flex; flex-direction: column; gap: 10px; max-height: calc(100% - var(--ctrl-h) - var(--st) - 70px);
-    padding: 0 max(12px, var(--sr)) 4px max(12px, var(--sl)); pointer-events: none; }
-  .panel > * { pointer-events: auto; }
-  .panel-title { display: none; }
-  .caps { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 36vh; max-height: 36dvh; padding: 12px; border-radius: 20px; background: rgba(10,20,38,.72);
-    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); scroll-behavior: smooth; overscroll-behavior: contain; }
-  .caps:empty { display: none; }
-  .cap { align-self: flex-start; max-width: 92%; padding: 9px 14px; border-radius: 16px 16px 16px 4px; background: rgba(251,247,239,.14); color: #FBF7EF; font-size: 18px; line-height: 1.38; }
-  .cap.user { align-self: flex-end; border-radius: 16px 16px 4px 16px; background: var(--gold); color: var(--ink); font-weight: 500; }
+/* ============ In-call ============ */
+.call { position: fixed; inset: 0; z-index: 1; height: 100vh; height: 100dvh; background: var(--bg); display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 20px; padding: 20px; }
+.stage { position: relative; overflow: hidden; border-radius: 24px; background: #1F1C17; border: 1px solid var(--line-8); min-height: 0; }
+video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #1F1C17; }
+.scrim { position: absolute; left: 0; right: 0; pointer-events: none; }
+.scrim.t { top: 0; height: 160px; background: linear-gradient(rgba(13,12,10,.75), rgba(13,12,10,0)); }
+.scrim.b { bottom: 0; height: 320px; background: linear-gradient(rgba(13,12,10,0), rgba(13,12,10,.85)); }
+.stage .corners i { z-index: 2; }
+.stage .corners i:nth-child(1), .stage .corners i:nth-child(2) { top: 104px; }
+.stage .corners i:nth-child(1), .stage .corners i:nth-child(3) { left: 32px; }
+.stage .corners i:nth-child(2), .stage .corners i:nth-child(4) { right: 32px; }
+.stage .corners i:nth-child(3), .stage .corners i:nth-child(4) { bottom: 32px; }
+.stage.watching .corners i { border-color: var(--accent); }
+.scanline { position: absolute; z-index: 2; left: 40px; right: 40px; height: 2px; top: 20%; background: var(--accent); box-shadow: 0 0 18px 5px rgba(255,178,26,.35); opacity: 0; pointer-events: none; }
+.stage.watching .scanline { opacity: 1; animation: sweep 2.4s ease-in-out infinite alternate; }
+@keyframes sweep { from { top: 18%; } to { top: 78%; } }
 
-  .verdict { position: relative; background: var(--paper); color: var(--text); border-radius: 22px; padding: 16px 18px 16px; box-shadow: 0 -4px 30px rgba(0,0,0,.35); }
-  .verdict.show { animation: slideup .4s cubic-bezier(.2,.9,.3,1) both; }
-  @keyframes slideup { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
-  .vchip { display: inline-flex; align-items: center; padding: 7px 14px; border-radius: 999px; font-weight: 700; font-size: 15.5px; line-height: 1.15; color: #fff; background: #15233B; margin-bottom: 8px; max-width: calc(100% - 52px); }
-  .vchip[data-tier="diy"] { background: #23703A; }
-  .vchip[data-tier="diy_careful"] { background: #F2A007; color: #15233B; }
-  .vchip[data-tier="warranty"] { background: #1F5FA8; }
-  .vchip[data-tier="expert"] { background: #B3261E; }
-  .vchip[data-tier="stop"] { background: #15233B; color: #F2A007; box-shadow: inset 0 0 0 2px #F2A007; }
-  .verdict h3 { font-size: 19px; font-weight: 800; color: #15233B; }
-  .verdict .risk { font-size: 13.5px; color: #3D4A5C; margin: 2px 0 6px; }
-  .verdict ul { padding-left: 20px; font-size: 15.5px; color: #3D4A5C; margin-bottom: 6px; }
-  .verdict li + li { margin-top: 2px; }
-  .vlinks { display: flex; flex-wrap: wrap; gap: 4px 18px; }
-  .vlinks a { display: inline-flex; align-items: center; min-height: 44px; color: #A34F00; font-weight: 700; font-size: 15px; }
-  .verdict .x { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: transparent; color: #15233B; cursor: pointer; display: grid; place-items: center; }
-  .verdict .x svg { width: 22px; height: 22px; }
+.topbar { position: absolute; z-index: 3; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 14px; padding: 26px 32px; }
+.tt { min-width: 0; display: flex; flex-direction: column; }
+.tt b { font: 800 19px/1.2 var(--f-display); font-stretch: 112%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt small { font: 400 13px/1.3 var(--f-mono); color: var(--ink-3); white-space: nowrap; }
+.tt .t-item { display: none; }
+.nr-short { display: none; }
+.item { display: inline-flex; align-items: center; gap: 8px; margin-left: 20px; height: 36px; padding: 0 14px; border: 1px solid var(--line-16); border-radius: 999px; background: rgba(13,12,10,.5);
+  font: 500 13px/1 var(--f-mono); text-transform: uppercase; letter-spacing: .1em; min-width: 0; max-width: 32%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item::before { content: ""; width: 12px; height: 12px; flex: none; border: 1.5px dashed var(--accent); border-radius: 2px; }
+.pill { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 18px; border-radius: 999px; background: rgba(13,12,10,.72); border: 1px solid var(--line-16);
+  font: 700 16px/1 var(--f-display); white-space: nowrap; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); flex: none; }
+.pill .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--mute); flex: none; }
+.pill[data-state="connecting"] .dot { background: var(--accent); animation: blink 1s infinite; }
+.pill[data-state="listening"] .dot { background: var(--v-diy); }
+.pill[data-state="speaking"], .pill[data-state="watching"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.pill[data-state="speaking"] .dot, .pill[data-state="watching"] .dot { background: var(--bg); }
+.pill[data-state="watching"] { animation: ringp 1.6s ease-out infinite; }
+.pill[data-state="done"] { background: var(--v-diy); color: var(--bg); border-color: var(--v-diy); }
+.pill[data-state="done"] .dot { background: var(--bg); }
+@keyframes blink { 50% { opacity: .3; } }
+@keyframes ringp { 0% { box-shadow: 0 0 0 0 rgba(255,178,26,.5); } 100% { box-shadow: 0 0 0 12px rgba(255,178,26,0); } }
 
-  /* wide screens + landscape phones: camera left, panel right */
-  @media (min-width: 900px), (orientation: landscape) and (min-width: 560px) {
-    .call { grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); }
-    .stage { grid-area: auto; }
-    .panel { position: static; z-index: auto; max-height: none; min-height: 0; background: #0F1D33; padding: calc(var(--st) + 14px) max(14px, var(--sr)) calc(var(--sb) + 14px) 14px; gap: 12px; pointer-events: auto; border-left: 1px solid rgba(251,247,239,.12); }
-    .panel-title { display: block; font: 800 16px/1 var(--f-head); color: #FBF7EF; letter-spacing: .02em; }
-    .panel-title span { display: block; font: 500 12.5px/1.3 var(--f-body); color: #C9D3E0; margin-top: 4px; letter-spacing: 0; }
-    .caps { flex: 1 1 auto; max-height: none; background: rgba(251,247,239,.05); backdrop-filter: none; -webkit-backdrop-filter: none; }
-    .caps:empty { display: flex; }
-    .caps:empty::before { content: "Captions will appear here."; color: #A9B6C9; font-size: 15px; padding: 6px; }
-    .verdict { order: -1; flex: none; }
-    .controls { background: linear-gradient(rgba(10,20,38,0), rgba(10,20,38,.85)); padding-bottom: calc(var(--sb) + 14px); }
-    .stage { --ctrl-h: 0px; }
-  }
-  @media (orientation: landscape) and (max-height: 500px) {
-    .ctl { font-size: 0; gap: 0; } .ctl .c { width: 52px; height: 52px; } .controls { padding-top: 16px; gap: 20px; }
-    .cap { font-size: 16px; } .top { padding-bottom: 14px; }
-  }
-  @media (min-width: 1100px) { .cap { font-size: 20px; } }
+.bottom { position: absolute; z-index: 3; left: 0; right: 0; bottom: 30px; display: flex; flex-direction: column; align-items: center; gap: 26px; padding: 0 110px; }
+.subtitle { max-width: 600px; text-align: center; }
+.sub-who { display: inline-flex; align-items: center; gap: 10px; font: 500 13px/1 var(--f-mono); text-transform: uppercase; letter-spacing: .16em; color: var(--accent); }
+.subtitle.user .sub-who { color: var(--ink-3); }
+.mini-wave { display: none; gap: 2px; align-items: center; height: 10px; }
+.mini-wave i { width: 3px; height: 3px; border-radius: 2px; background: currentColor; }
+.subtitle p { margin-top: 12px; font: 500 26px/1.35 var(--f-display); color: #fff; text-shadow: 0 1px 12px rgba(0,0,0,.5); }
+.subtitle.streaming p::after { content: ""; display: inline-block; width: 2px; height: 1em; margin-left: 6px; vertical-align: -.12em; background: var(--accent); animation: blink .9s steps(1) infinite; }
+.controls { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 999px; background: rgba(13,12,10,.7); border: 1px solid var(--line-8); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.ctl { height: 64px; display: inline-flex; align-items: center; justify-content: center; gap: 10px; border: 0; border-radius: 999px; cursor: pointer; font: 700 18px/1 var(--f-display); background: rgba(237,232,223,.1); color: var(--ink); padding: 0 26px; min-width: 64px; }
+.ctl svg { width: 22px; height: 22px; }
+.ctl:hover { background: rgba(237,232,223,.18); }
+.ctl[aria-pressed="true"] { background: var(--paper); color: var(--bg); }
+.ctl .slash { display: none; }
+.ctl[aria-pressed="true"] .slash { display: block; }
+.ctl.end { background: var(--red); color: #fff; padding: 0 34px; }
+.ctl.end:hover { background: #FF5574; }
+.ctl.round { width: 64px; padding: 0; }
+.ctl:active { transform: scale(.96); }
 
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
-    .stage.watching::after { opacity: 1; }
-  }
+/* Side panel */
+.side { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+.agent { display: flex; align-items: center; gap: 18px; padding: 20px 22px; border-radius: 24px; border: 1px solid var(--line); background: var(--panel); }
+.avatar { width: 64px; height: 64px; border-radius: 50%; border: 2px solid var(--accent); display: grid; place-items: center; flex: none; }
+.avatar .mark { width: 44px; height: 44px; border-radius: 50%; font-size: 24px; }
+body[data-state="speaking"] .avatar { animation: ringp 1.4s ease-out infinite; }
+.agent b { display: block; font: 800 19px/1.2 var(--f-display); font-stretch: 112%; }
+.agent small { font: 400 13px/1.4 var(--f-mono); color: var(--ink-3); }
+.wave { margin-left: auto; display: flex; align-items: center; gap: 3px; height: 34px; color: var(--accent); }
+.wave i { width: 3px; height: 8px; border-radius: 2px; background: currentColor; opacity: .5; transition: height .2s; }
+body[data-state="speaking"] .wave i, body[data-state="speaking"] .mini-wave i { opacity: 1; animation: bar .9s ease-in-out infinite alternate; }
+.wave i:nth-child(2n) { animation-delay: -.3s !important; } .wave i:nth-child(3n) { animation-delay: -.6s !important; } .wave i:nth-child(4n+1) { animation-delay: -.15s !important; }
+.mini-wave i:nth-child(2n) { animation-delay: -.3s !important; }
+@keyframes bar { from { height: 6px; } to { height: 30px; } }
+.mini-wave i { animation-name: minibar !important; }
+@keyframes minibar { from { height: 3px; } to { height: 10px; } }
+
+.tx { flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 24px; border: 1px solid var(--line); background: var(--panel); overflow: hidden; }
+.tx header { display: flex; justify-content: space-between; align-items: center; padding: 18px 22px; border-bottom: 1px solid var(--line); }
+.tx .live { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); }
+.tx .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
+.caps { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 22px; overscroll-behavior: contain; }
+.caps::before { content: ""; margin-top: auto; }
+.caps:empty::after { content: "The conversation will appear here."; color: var(--mute); font-size: 15px; }
+.turn .who { font: 500 12px/1 var(--f-mono); text-transform: uppercase; letter-spacing: .14em; color: var(--accent); }
+.turn.r-user .who { color: var(--ink-3); }
+.turn p { margin-top: 8px; font-size: 17px; line-height: 1.5; color: var(--ink); }
+.turn.r-user p { color: var(--ink-2); }
+.turn:not(:nth-last-child(-n+3)) { opacity: .55; }
+
+/* Verdict card (paper) */
+.verdict { position: relative; flex: none; background: var(--paper); color: var(--paper-body); border-radius: 20px; padding: 20px 22px 18px; max-height: 60%; overflow-y: auto; }
+.verdict.show { animation: slideup .4s cubic-bezier(.2,.9,.3,1) both; }
+@keyframes slideup { from { transform: translateY(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+.grab { display: none; }
+.vchip { display: inline-flex; align-items: center; gap: 9px; height: 32px; padding: 0 14px; border-radius: 999px; background: var(--paper-ink); color: var(--paper); font: 700 14px/1 var(--f-display); max-width: calc(100% - 52px); }
+.vchip .sq { width: 9px; height: 9px; }
+.verdict h3 { margin-top: 14px; font: 800 22px/1.2 var(--f-display); color: var(--paper-ink); }
+.vrisk { display: flex; align-items: center; gap: 12px; margin-top: 10px; font: 500 12.5px/1 var(--f-mono); color: var(--paper-mute); white-space: nowrap; }
+.rbar { flex: 1; height: 3px; border-radius: 2px; background: rgba(13,12,10,.14); overflow: hidden; }
+.rbar i { display: block; height: 100%; width: 0; background: var(--c, var(--paper-ink)); }
+.verdict ol { list-style: none; margin-top: 14px; border-top: 1px solid rgba(13,12,10,.12); }
+.verdict ol li { display: grid; grid-template-columns: 32px 1fr; padding: 9px 0; border-bottom: 1px solid rgba(13,12,10,.12); font-size: 15px; line-height: 1.45; }
+.verdict ol li span { font: 500 12px/1.9 var(--f-mono); color: var(--paper-mute); }
+.vlinks { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.vlinks a { flex: 1; display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0 16px; border-radius: 999px; font: 700 15px/1 var(--f-display); text-decoration: none; white-space: nowrap; }
+.vlinks a:first-child { background: var(--paper-ink); color: var(--paper); }
+.vlinks a + a { border: 1px solid rgba(13,12,10,.3); color: var(--paper-ink); }
+.verdict .x { position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: transparent; color: var(--paper-ink); cursor: pointer; display: grid; place-items: center; }
+.verdict .x:hover { background: rgba(13,12,10,.08); }
+.verdict .x svg { width: 20px; height: 20px; }
+
+/* ============ Phone layout ============ */
+@media (max-width: 899px) {
+  .call { display: block; padding: 0; }
+  .stage { position: absolute; inset: 0; border-radius: 0; border: 0; }
+  .topbar { padding: calc(var(--st) + 18px) max(16px, var(--sr)) 14px max(16px, var(--sl)); gap: 12px; }
+  .tt b { font-size: 17px; }
+  .tt small { font-size: 11.5px; }
+  .has-item .tt .t-title { display: none; }
+  .has-item .tt .t-item { display: block; }
+  .item { display: none !important; }
+  .nr-long { display: none; } .nr-short { display: inline; }
+  .pill { height: 36px; padding: 0 14px; font-size: 15px; }
+  .pill .long { display: none; }
+  .stage .corners i { width: 40px; height: 40px; }
+  .stage .corners i:nth-child(1), .stage .corners i:nth-child(2) { top: calc(var(--st) + 90px); }
+  .stage .corners i:nth-child(1), .stage .corners i:nth-child(3) { left: 16px; }
+  .stage .corners i:nth-child(2), .stage .corners i:nth-child(4) { right: 16px; }
+  .stage .corners i:nth-child(3), .stage .corners i:nth-child(4) { bottom: calc(var(--sb) + 260px); }
+  .scrim.b { height: 55%; }
+  .bottom { bottom: 0; padding: 0 max(16px, var(--sr)) calc(var(--sb) + 18px) max(16px, var(--sl)); align-items: stretch; gap: 22px; }
+  .subtitle { text-align: left; max-width: none; }
+  .mini-wave { display: inline-flex; }
+  .subtitle p { font-size: 23px; line-height: 1.3; font-weight: 600; }
+  .controls { background: none; border: 0; padding: 0; backdrop-filter: none; -webkit-backdrop-filter: none; gap: 12px; }
+  .ctl { height: 64px; }
+  .ctl.mic { width: 64px; padding: 0; flex: none; }
+  .ctl.mic #micLbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .ctl.end { flex: 1; }
+  .side { display: contents; }
+  .agent, .tx { display: none; }
+  .verdict { position: fixed; z-index: 6; left: 0; right: 0; bottom: calc(var(--sb) + 100px); max-height: 62vh; border-radius: 22px 22px 0 0; padding: 12px 20px 18px; box-shadow: 0 -10px 40px rgba(0,0,0,.45); }
+  .grab { display: block; width: 40px; height: 4px; border-radius: 2px; background: rgba(13,12,10,.2); margin: 0 auto 12px; }
+  .verdict .x { top: 16px; }
+}
+@media (max-width: 899px) and (max-height: 560px) {
+  .subtitle p { font-size: 18px; }
+  .stage .corners { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .stage.watching .scanline { top: 50%; }
+  body[data-state="speaking"] .wave i { height: 20px; }
+}
 </style>
 </head>
-<body>
+<body data-state="connecting">
 
-<!-- ======== Pre-call ======== -->
+<!-- ======== Before the call ======== -->
 <main class="screen" id="start" aria-labelledby="startH">
-  <div class="card">
-    <div class="brand"><span class="hi" lang="hi" aria-hidden="true">जुगाड़</span><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-wrench"/></svg></span></div>
-    <h1 id="startH">Live repair call</h1>
-    <p class="lead">I'll see your camera and talk you through it.</p>
-    <ol class="how">
-      <li><span class="n"><svg viewBox="0 0 24 24"><use href="#i-cam"/></svg></span><span><b>Point your camera</b> at the broken thing.</span></li>
-      <li><span class="n"><svg viewBox="0 0 24 24"><use href="#i-mic"/></svg></span><span><b>Just talk</b> in your language. No typing.</span></li>
-      <li><span class="n"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg></span><span><b>Get a verdict</b> and the next step, live.</span></li>
-    </ol>
+  <div class="start-top">
+    <a class="logo" href="/" aria-label="Jugaad Fixer home"><span class="mark" lang="hi" aria-hidden="true">जु</span>Jugaad Fixer</a>
+    <a class="back" href="/">← Back to site</a>
+  </div>
+  <div class="start-g">
+    <div class="copy">
+      <span class="label">Live repair call</span>
+      <h1 class="display" id="startH">Show me<br>what's <span class="acc">broken.</span></h1>
+      <p class="lead">Point your camera and just talk, in your language. I'll watch, listen, and walk you through the fix — live.</p>
+      <ol class="how">
+        <li><span>01</span><div><b>Point your camera</b> at the broken thing.</div></li>
+        <li><span>02</span><div><b>Just talk</b> in your language. No typing.</div></li>
+        <li><span>03</span><div><b>Get a verdict</b> and the next step, live.</div></li>
+      </ol>
+      <button class="btn primary" id="startBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg><span id="startLabel">Start video call</span></button>
+      <p class="fine">Uses camera + mic · nothing is recorded</p>
+    </div>
+    <div class="vf" aria-hidden="true">
+      <div class="corners"><i></i><i></i><i></i><i></i></div>
+      <span class="word" lang="hi">जुगाड़</span>
+      <dl><dt>Camera</dt><dd>Off until you start</dd><dt>Microphone</dt><dd>Off until you start</dd><dt>Recording</dt><dd>Never</dd></dl>
+    </div>
     <div class="hint" id="permHint" role="alert" hidden>
       <strong id="permTitle">Camera or microphone is blocked</strong>
       <span id="permText">Please allow access, then tap the button again.</span>
@@ -181,68 +299,93 @@
         <ol><li>Tap the lock or settings icon next to the address bar.</li><li>Open <b>Permissions</b> and allow <b>Camera</b> and <b>Microphone</b>.</li><li>Reload this page.</li></ol>
       </details>
     </div>
-    <button class="btn primary" id="startBtn" type="button"><svg viewBox="0 0 24 24"><use href="#i-cam"/></svg><span id="startLabel">Start video call</span></button>
-    <p class="fine">Uses your camera and microphone. Nothing is recorded.</p>
   </div>
 </main>
 
-<!-- ======== In-call ======== -->
+<!-- ======== In the call ======== -->
 <div class="call" id="call" hidden>
   <div class="stage" id="stage">
     <video id="video" autoplay playsinline muted></video>
-    <div class="top">
-      <div class="pill" id="pill" data-state="connecting" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="pillText">Connecting…</span></div>
+    <div class="scrim t" aria-hidden="true"></div><div class="scrim b" aria-hidden="true"></div>
+    <div class="corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="scanline" aria-hidden="true"></div>
+
+    <div class="topbar">
+      <span class="mark" lang="hi" aria-hidden="true">जु</span>
+      <div class="tt">
+        <b class="t-title">Live repair call</b><b class="t-item" id="itemM"></b>
+        <small><span id="timer">00:00</span> · <span class="nr-long">Nothing is recorded</span><span class="nr-short">not recorded</span></small>
+      </div>
       <span class="item" id="item" hidden></span>
+      <div class="pill" id="pill" data-state="connecting" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="pillText">Connecting…</span></div>
     </div>
-    <div class="controls" id="controls">
-      <button class="ctl" id="micBtn" type="button" aria-label="Mute microphone" aria-pressed="false">
-        <span class="c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg></span>
-        <span id="micLbl">Mute</span>
-      </button>
-      <button class="ctl end" id="endBtn" type="button" aria-label="End call">
-        <span class="c"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 15.5c5-4.7 13-4.7 18 0l-2.3 2.3a1 1 0 0 1-1.3.1l-2.3-1.6a1 1 0 0 1-.4-.9l.2-1.7a12 12 0 0 0-5.8 0l.2 1.7a1 1 0 0 1-.4.9l-2.3 1.6a1 1 0 0 1-1.3-.1z"/></svg></span>
-        <span>End</span>
-      </button>
-      <button class="ctl" id="flipBtn" type="button" aria-label="Flip camera" hidden>
-        <span class="c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><path d="M9 13a3 3 0 0 0 5.2 2M15 13a3 3 0 0 0-5.2-2"/></svg></span>
-        <span>Flip</span>
-      </button>
+
+    <div class="bottom">
+      <div class="subtitle" id="subtitle" aria-hidden="true" hidden>
+        <div class="sub-who"><span id="subWho">Jugaad Fixer</span><span class="mini-wave"><i></i><i></i><i></i><i></i><i></i></span></div>
+        <p id="subText"></p>
+      </div>
+      <div class="controls" id="controls">
+        <button class="ctl mic" id="micBtn" type="button" aria-label="Mute microphone" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg>
+          <span id="micLbl">Mute</span>
+        </button>
+        <button class="ctl end" id="endBtn" type="button" aria-label="End call">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 15.5c5-4.7 13-4.7 18 0l-2.3 2.3a1 1 0 0 1-1.3.1l-2.3-1.6a1 1 0 0 1-.4-.9l.2-1.7a12 12 0 0 0-5.8 0l.2 1.7a1 1 0 0 1-.4.9l-2.3 1.6a1 1 0 0 1-1.3-.1z"/></svg>
+          <span>End call</span>
+        </button>
+        <button class="ctl round" id="flipBtn" type="button" aria-label="Flip camera" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><path d="M9 13a3 3 0 0 0 5.2 2M15 13a3 3 0 0 0-5.2-2"/></svg>
+        </button>
+      </div>
     </div>
   </div>
 
-  <aside class="panel" aria-label="Captions and verdict">
-    <div class="panel-title">Jugaad Fixer<span>Live captions and verdict</span></div>
-    <div class="verdict" id="verdict" hidden>
-      <button class="x" id="vClose" type="button" aria-label="Close verdict"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-      <span class="vchip" id="vChip" data-tier="">Verdict</span>
+  <aside class="side" aria-label="Agent, verdict and transcript">
+    <div class="agent">
+      <span class="avatar" aria-hidden="true"><span class="mark" lang="hi">जु</span></span>
+      <div><b>Jugaad Fixer</b><small id="agentState">connecting</small></div>
+      <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    </div>
+    <div class="verdict" id="verdict" role="region" aria-label="Verdict" hidden>
+      <span class="grab" aria-hidden="true"></span>
+      <button class="x" id="vClose" type="button" aria-label="Close verdict"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <span class="vchip" id="vChip" data-tier=""><i class="sq" id="vSq" aria-hidden="true"></i><span id="vChipT">Verdict</span></span>
       <h3 id="vTitle"></h3>
-      <p class="risk" id="vRisk"></p>
-      <ul id="vReasons"></ul>
+      <div class="vrisk" id="vRiskRow"><span id="vRisk"></span><span class="rbar" aria-hidden="true"><i id="vRiskBar"></i></span></div>
+      <ol id="vReasons"></ol>
       <div class="vlinks" id="vLinks"></div>
     </div>
-    <div class="caps" id="captions" role="log" aria-live="off" aria-label="Captions"></div>
+    <section class="tx" aria-labelledby="txH">
+      <header><span class="label" id="txH">Transcript</span><span class="label live">Live</span></header>
+      <div class="caps" id="captions" role="log" aria-live="off" aria-label="Transcript"></div>
+    </section>
   </aside>
 </div>
 
 <!-- ======== End / error / expired ======== -->
-<main class="screen" id="endScreen" aria-labelledby="endH" hidden>
-  <div class="card">
-    <div class="icon-big" id="endIcon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
-    <h1 id="endH">Call ended</h1>
+<main class="screen end" id="endScreen" aria-labelledby="endH" hidden>
+  <span class="wm" lang="hi" aria-hidden="true">जु</span>
+  <div class="end-in">
+    <p class="label" id="endLabel">Call ended</p>
+    <h1 class="display"><span id="endH">Call ended.</span><br id="endBr"><span class="acc" id="endH2">Help's in your chat.</span></h1>
     <p id="endMsg"></p>
-    <a class="btn primary" id="waBtn" href="#" target="_blank" rel="noopener" hidden><svg viewBox="0 0 24 24"><use href="#i-wa"/></svg><span>Back to WhatsApp</span></a>
-    <button class="btn ghost" id="againBtn" type="button">Start again</button>
+    <div class="summary" id="summary" hidden>
+      <div class="row"><span class="label">This call</span><span class="label" id="sumItem"></span></div>
+      <div class="row"><span class="tier"><i class="sq" id="sumSq" aria-hidden="true"></i><span id="sumTier"></span></span><span class="risk" id="sumRisk"></span></div>
+      <p id="sumFault"></p>
+    </div>
+    <div class="end-btns">
+      <a class="btn primary" id="waBtn" href="#" target="_blank" rel="noopener" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-wa"/></svg><span>Back to WhatsApp</span></a>
+      <button class="btn ghost" id="againBtn" type="button">Start again</button>
+    </div>
   </div>
 </main>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
-    <symbol id="i-wrench" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
-    <symbol id="i-cam" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="M3 8h3.5l1.8-2.5h7.4L17.5 8H21v11H3zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/></symbol>
-    <symbol id="i-mic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></g></symbol>
-    <symbol id="i-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
-    <symbol id="i-warn" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18.2v.1"/></g></symbol>
-    <symbol id="i-wa" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 21l1.6-4.8A9 9 0 1 1 8 19.6z"/><path fill="currentColor" d="M9 8.5c0 3.5 3 6.5 6.5 6.5l1-1.8-2-1-1 .8c-1-.4-1.8-1.2-2.2-2.2l.8-1-1-2z"/></symbol>
+    <symbol id="i-cam" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6.5" width="13" height="11" rx="2"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/></g></symbol>
+    <symbol id="i-wa" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4z"/><path d="M9 8.6c0 3.3 2.9 6.2 6.2 6.2l.9-1.6-1.9-.9-.9.7c-.9-.4-1.7-1.2-2.1-2.1l.7-.9-.9-1.9z" fill="currentColor" stroke="none"/></g></symbol>
   </defs>
 </svg>
 
@@ -252,25 +395,39 @@ const $ = (id) => document.getElementById(id);
 const videoEl = $("video"), verdictEl = $("verdict"), capsEl = $("captions");
 let ws, stream, facing = "environment", micOn = true, frameTimer, onWhatsApp = false;
 let micCtx, playCtx, playHead = 0, playing = [];
+let lastVerdict = null, itemName = "";
 
+// Verdict tiers: written label + colour (no emoji)
 const TIER = {
-  diy: ["🟢 You can fix this at home", "var(--diy)"],
-  diy_careful: ["🟡 Home fix - carefully", "var(--careful)"],
-  warranty: ["🔵 Use your warranty", "var(--warranty)"],
-  expert: ["🔴 Needs an expert", "var(--expert)"],
-  stop: ["⛔ Stop - unsafe now", "var(--stop)"],
+  diy: ["Home fix", "var(--v-diy)"],
+  diy_careful: ["Careful home fix", "var(--v-careful)"],
+  warranty: ["Use warranty", "var(--v-warranty)"],
+  expert: ["Needs an expert", "var(--v-expert)"],
+  stop: ["Stop now", "var(--v-stop)"],
 };
+
+// ---- call timer
+let callStart = 0, timerInt = null;
+const mmss = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); };
+function startTimer() {
+  callStart = Date.now(); $("timer").textContent = "00:00";
+  timerInt = setInterval(() => { $("timer").textContent = mmss(Date.now() - callStart); }, 1000);
+}
 
 // ---- UI state: status pill (base state + optional "watch" overlay from the server)
 const PILL = { connecting: "Connecting…", listening: "Listening", speaking: "Speaking", ended: "Call ended" };
+const AGENT_LINE = { connecting: "connecting", listening: "listening", speaking: "speaking", watching: "watching your camera", done: "got it", ended: "call ended" };
 let baseState = "connecting", watchState = null, watchTimer = null;
 function renderPill() {
   let st = baseState, txt = PILL[baseState];
-  if (watchState === "watching") { st = "watching"; txt = "👀 Watching your camera…"; }
+  if (watchState === "watching") { st = "watching"; txt = "Watching your camera"; }
   else if (watchState === "done") { st = "done"; txt = "Got it!"; }
   const pill = $("pill");
-  if (pill.dataset.state !== st) pill.dataset.state = st;
-  if ($("pillText").textContent !== txt) $("pillText").textContent = txt;
+  if (pill.dataset.state !== st) { pill.dataset.state = st; document.body.dataset.state = st; $("agentState").textContent = AGENT_LINE[st] || st; }
+  if ($("pillText").textContent !== txt) {
+    if (st === "watching") $("pillText").innerHTML = 'Watching<span class="long"> your camera</span>';
+    else $("pillText").textContent = txt;
+  }
   $("stage").classList.toggle("watching", watchState === "watching");
 }
 function setBase(s) { if (ended || baseState === s) return; baseState = s; renderPill(); }
@@ -347,6 +504,7 @@ async function start() {
   videoEl.srcObject = stream;
   if (!playCtx) playCtx = new AudioContext({ sampleRate: 24000 });
   show("call");
+  startTimer();
   baseState = "connecting"; renderPill();
   checkCameras();
   connect();
@@ -373,11 +531,17 @@ function connect() {
   ws.onclose = () => opened && gotStatus ? end(endedMsg()) : end("Couldn't connect to the video assistant. Please check your internet and try again.", "error");
 }
 
+function setItem(name) {
+  itemName = name;
+  $("item").textContent = name; $("item").hidden = false;
+  $("itemM").textContent = name; document.body.classList.add("has-item");
+}
+
 function onEvent(m) {
   if (m.type === "status" && m.state === "connected") {
     onWhatsApp = !!m.whatsapp;
     setBase("listening");
-    if (m.item) { $("item").textContent = m.item; $("item").hidden = false; }
+    if (m.item) setItem(m.item);
     startMic();
     frameTimer = setInterval(sendFrame, 1000); // Gemini Live processes ~1 frame/s
   } else if (m.type === "status" && m.state === "error") {
@@ -454,42 +618,66 @@ function stopPlayback() {
   playing = []; playHead = 0;
 }
 
-// ---- captions: merge streaming chunks per speaker, keep the last few bubbles, stay scrolled to the newest
-const wideMq = window.matchMedia("(min-width: 900px), (orientation: landscape) and (min-width: 560px)");
-let lastCap = null, lastRole = null;
+// ---- captions: merge streaming chunks per speaker into one turn (transcript panel),
+//      mirror the latest turn into the big subtitle. Server roles: "agent" | "user".
+const WHO = { agent: "Jugaad Fixer", user: "You" };
+let lastCap = null, lastRole = null, streamTimer = null;
 function caption(role, text) {
   if (lastRole !== role || !lastCap) {
-    lastCap = document.createElement("div");
-    lastCap.className = `cap ${role}`;
-    capsEl.appendChild(lastCap);
+    const turn = document.createElement("div");
+    turn.className = `turn r-${role}`;
+    const who = document.createElement("span");
+    who.className = "who"; who.textContent = WHO[role] || role;
+    lastCap = document.createElement("p");
+    turn.append(who, lastCap);
+    capsEl.appendChild(turn);
     lastRole = role;
-    const max = wideMq.matches ? 8 : 3;
-    while (capsEl.children.length > max) capsEl.firstChild.remove();
+    while (capsEl.children.length > 200) capsEl.firstChild.remove();
   }
   lastCap.textContent += text;
   capsEl.scrollTop = capsEl.scrollHeight;
+  // subtitle
+  const sub = $("subtitle");
+  sub.hidden = false;
+  sub.classList.toggle("user", role === "user");
+  $("subWho").textContent = WHO[role] || role;
+  $("subText").textContent = lastCap.textContent;
+  sub.classList.add("streaming");
+  clearTimeout(streamTimer);
+  streamTimer = setTimeout(() => sub.classList.remove("streaming"), 1200);
 }
 
 function showVerdict(v) {
-  const [title] = TIER[v.tier] || ["Verdict"];
+  lastVerdict = v;
+  const [title, color] = TIER[v.tier] || ["Verdict", "var(--mute)"];
   const chip = $("vChip");
-  chip.textContent = title;
+  $("vChipT").textContent = title;
   chip.dataset.tier = TIER[v.tier] ? v.tier : "";
+  $("vSq").style.setProperty("--c", color);
   $("vTitle").textContent = v.fault_label || "";
-  $("vRisk").textContent = v.risk_score != null ? `Risk ${v.risk_score}/10` : "";
-  const ul = $("vReasons");
-  ul.textContent = "";
+  const hasRisk = v.risk_score != null;
+  $("vRisk").textContent = hasRisk ? `Risk ${v.risk_score}/10` : "";
+  $("vRiskRow").hidden = !hasRisk;
+  $("vRiskBar").style.width = hasRisk ? Math.max(0, Math.min(10, +v.risk_score || 0)) * 10 + "%" : "0";
+  $("vRiskBar").style.setProperty("--c", color);
+  const ol = $("vReasons");
+  ol.textContent = "";
   const notes = Array.isArray(v.safety_notes) ? v.safety_notes.slice(0, 3) : [];
-  for (const n of notes) { const li = document.createElement("li"); li.textContent = n; ul.appendChild(li); }
-  ul.hidden = !notes.length;
+  notes.forEach((n, i) => {
+    const li = document.createElement("li"), num = document.createElement("span"), t = document.createElement("div");
+    num.textContent = String(i + 1).padStart(2, "0"); t.textContent = n;
+    li.append(num, t); ol.appendChild(li);
+  });
+  ol.hidden = !notes.length;
   const links = $("vLinks");
-  links.innerHTML = "";
-  for (const [label, url] of [["🛒 Part on Amazon", v.part_search_url], ["📍 Repair near me", v.service_search_url]]) {
+  links.textContent = "";
+  for (const [label, url] of [["Find the part", v.part_search_url], ["Repair near me", v.service_search_url]]) {
     if (!url) continue;
     const a = document.createElement("a");
     a.href = url; a.target = "_blank"; a.rel = "noopener"; a.textContent = label;
     links.appendChild(a);
   }
+  links.hidden = !links.children.length;
   verdictEl.hidden = false;
   verdictEl.classList.remove("show");
   void verdictEl.offsetWidth;  // restart the slide-up animation
@@ -502,17 +690,27 @@ function end(msg, kind = "ended") {
   ended = true;
   clearInterval(frameTimer);
   clearTimeout(watchTimer);
+  clearInterval(timerInt);
   if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: "end" })); ws.close(); }
   stopPlayback();
   stream?.getTracks().forEach((t) => t.stop());
   micCtx?.close();
   baseState = "ended"; watchState = null; renderPill();
 
-  const bad = kind !== "ended";
-  $("endH").textContent = kind === "expired" ? "This link has expired" : kind === "error" ? "Couldn't connect" : "Call ended";
+  const okEnd = kind === "ended";
+  $("endH").textContent = kind === "expired" ? "This link has expired" : kind === "error" ? "Couldn't connect" : "Call ended.";
+  $("endH2").hidden = $("endBr").hidden = !okEnd;
+  $("endLabel").textContent = okEnd && callStart ? `Call ended · ${mmss(Date.now() - callStart)}` : kind === "expired" ? "Link expired" : kind === "error" ? "Connection error" : "Call ended";
   $("endMsg").textContent = msg;
-  $("endIcon").classList.toggle("bad", bad);
-  $("endIcon").firstElementChild.firstElementChild.setAttribute("href", bad ? "#i-warn" : "#i-check");
+  // last verdict summary
+  if (okEnd && lastVerdict) {
+    const [t, c] = TIER[lastVerdict.tier] || ["Verdict", "var(--mute)"];
+    $("sumTier").textContent = t; $("sumSq").style.setProperty("--c", c);
+    $("sumRisk").textContent = lastVerdict.risk_score != null ? `Risk ${lastVerdict.risk_score}/10` : "";
+    $("sumFault").textContent = lastVerdict.fault_label || "";
+    $("sumItem").textContent = itemName;
+    $("summary").hidden = false;
+  }
   $("againBtn").textContent = kind === "error" ? "Try again" : "Start again";
   $("againBtn").hidden = kind === "expired";
   $("againBtn").className = kind === "ended" && onWhatsApp ? "btn ghost" : (kind === "error" ? "btn primary" : "btn ghost");
@@ -526,5 +724,6 @@ function end(msg, kind = "ended") {
   }).catch(() => {});
 }
 </script>
+
 </body>
 </html>
