@@ -32,31 +32,46 @@ class Settings(BaseSettings):
     bedrock_image_region: str = "us-east-1"
     bedrock_image_model: str = "amazon.nova-canvas-v1:0"
     # Which LLM goes first for diagnosis/text: "bedrock" or "gemini". The other is the automatic fallback.
-    llm_primary: str = "bedrock"
+    llm_primary: str = "bedrock"           # legacy switch; the ladders below take precedence when set
+    # ---- Provider ladders (free-plan friendly). Each is tried in order; failures/quota hits fall through.
+    # Names: groq, groq-vision, gemma, gemini-lite, gemini, bedrock.
+    text_ladder: str = "groq,gemini-lite,gemma,gemini,bedrock"
+    vision_ladder: str = "groq-vision,gemma,gemini-lite,gemini,bedrock"
+    video_ladder: str = "gemini-lite,gemini,bedrock"   # then automatically: a few frames through vision_ladder
+    watch_ladder: str = "gemma,groq-vision,gemini-lite,gemini,bedrock"
+    bedrock_enabled: bool = True           # false = never call Bedrock (e.g. AWS Free plan: "Operation not allowed")
     # Video diagnosis needs a video-capable Bedrock model (Amazon Nova). Empty = bedrock_model.
     bedrock_video_model: str = ""
     video_max_seconds: int = 60            # longer clips are trimmed before analysis
     # Bedrock Knowledge Base with repair manuals (iFixit guides, manufacturer PDFs) for grounded guides.
     kb_id: str = ""                        # empty = no retrieval
     kb_region: str = ""                    # empty = bedrock_region_name
+    kb_local_dir: str = ""                 # extra Markdown docs for the built-in search index (no Bedrock KB needed)
     kb_results: int = 5
     kb_min_score: float = 0.35             # drop weakly-related passages
     kb_s3_prefix: str = "kb/"              # where scripts/ingest_kb.py uploads documents in s3_bucket
     # Voice notes: "aws" = Amazon Transcribe (STT) + Amazon Polly (TTS), "sarvam" = Sarvam AI.
     # The other provider is used as a fallback when its key/config is present.
     voice_provider: str = "aws"
+    stt_ladder: str = "aws,groq,sarvam"     # voice notes -> text
+    tts_ladder: str = "aws,sarvam"          # voice replies
     polly_voice_hi: str = "Kajal"          # neural, speaks Hindi and Indian English
     polly_voice_en: str = "Kajal"
 
     # ---- Illustrated PDF repair guide ---------------------------------------------
     guide_enabled: bool = True
-    guide_images: bool = True              # Nova Canvas step illustrations
+    guide_images: bool = True              # AI step illustrations
+    image_ladder: str = "bedrock,pollinations"   # pollinations gets the TEXT prompt only, never photos
+    pollinations_api_key: str = ""         # optional; without it the free tier allows ~1 image/45 s -> cover image only
     guide_max_steps: int = 7
 
     # ---- Optional non-AWS providers (fallbacks / live video call) ------------------
     # Gemini: only needed for the live video call (Gemini Live) and as an LLM fallback.
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"
+    gemini_lite_model: str = ""            # cheap 2nd-tier text model with its own free quota; empty = auto-resolve a "flash-lite", "off" = disabled
+    gemini_watch_model: str = ""           # camera-watcher vision model; empty = the lite model, "off" = use the main text model
+    gemma_model: str = "gemma-3-27b-it"    # served on the same Gemini key, separate (larger) free quota, reads images
     gemini_live_model: str = "gemini-4-live"
     gemini_live_voice: str = "Kore"
 
@@ -64,7 +79,9 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_model: str = "openai/gpt-oss-120b"
-    groq_search_model: str = "groq/compound"
+    groq_search_model: str = ""            # web-search model for warranty lookup; empty = skip (groq/compound now 404s)
+    groq_vision_model: str = "meta-llama/llama-4-scout-17b-16e-instruct"   # image input; empty = skip
+    groq_stt_model: str = "whisper-large-v3-turbo"                          # free voice-note transcription
 
     # Sarvam - optional voice fallback (broader Indian-language TTS than Polly).
     sarvam_api_key: str = ""
@@ -90,7 +107,8 @@ class Settings(BaseSettings):
     live_link_ttl_minutes: int = 30
     # Camera watcher: the live agent continues on its own once the user does what it asked on camera.
     live_camera_watch: bool = True
-    live_watch_interval_seconds: float = 1.2
+    live_watch_interval_seconds: float = 2.0
+    live_watch_max_checks: int = 8         # vision checks per watch (each one costs a Gemini request)
     live_watch_max_seconds: float = 20.0
     # A conversation that has been silent this long starts fresh on the next message.
     active_timeout_minutes: int = 120

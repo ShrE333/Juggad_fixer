@@ -23,7 +23,9 @@ def kb(monkeypatch):
     s = get_settings()
     monkeypatch.setattr(s, "kb_id", "KB1")
     monkeypatch.setattr(s, "kb_min_score", 0.35)
+    monkeypatch.setattr(s, "bedrock_enabled", True)
     monkeypatch.setattr(rag, "_last_warn", 0.0)
+    monkeypatch.setattr(rag, "_local_search", lambda q, k, m: [])   # these tests are about the Bedrock path
     return s
 
 
@@ -61,6 +63,9 @@ def test_retrieve_never_raises(monkeypatch, kb):
     monkeypatch.setattr(kb, "kb_id", "")
     _fake(monkeypatch, lambda kw: pytest.fail("no call without kb_id"))
     assert asyncio.run(rag.retrieve("keyboard")) == []
+    monkeypatch.setattr(kb, "kb_id", "KB1")
+    monkeypatch.setattr(kb, "bedrock_enabled", False)
+    assert asyncio.run(rag.retrieve("keyboard")) == []   # Bedrock disabled: never called
 
 
 def test_query_and_context():
@@ -102,3 +107,88 @@ def test_playbooks_and_local_write(tmp_path):
     assert "Bajaj_mixer-manual.pdf.metadata.json" in names and (tmp_path / "out" / docs[0][0]).exists()
     side = json.loads((tmp_path / "out" / "Bajaj_mixer-manual.pdf.metadata.json").read_text())
     assert side["metadataAttributes"] == {"title": "Bajaj mixer manual", "source": "manual"}
+
+
+# ---- built-in BM25 search -------------------------------------------------------------
+
+@pytest.fixture
+def local(monkeypatch, tmp_path):
+    s = get_settings()
+    monkeypatch.setattr(s, "kb_id", "")
+    monkeypatch.setattr(s, "kb_min_score", 0.35)
+    monkeypatch.setattr(s, "kb_local_dir", str(tmp_path))
+    monkeypatch.setattr(rag, "CORPUS_DIR", tmp_path / "none")
+    monkeypatch.setattr(rag, "_last_warn", 0.0)
+    rag.reset_local_index()
+    yield tmp_path
+    rag.reset_local_index()
+
+
+def test_local_finds_playbook(local):
+    out = asyncio.run(rag.retrieve("repair mixer jar not spinning"))
+    assert out and out[0].title.startswith("Mixer grinder") and out[0].source == "playbook"
+    assert out[0].score == 1.0 and all(0 <= p.score <= 1 for p in out) and len(out[0].text) <= 1500
+
+
+def test_local_unrelated_and_blank_return_nothing(local):
+    assert asyncio.run(rag.retrieve("quantum chromodynamics lagrangian")) == []
+    assert asyncio.run(rag.retrieve("   ")) == []
+
+
+def test_local_min_score_filters(local, monkeypatch):
+    q = "repair mixer jar not spinning"
+    loose = asyncio.run(rag.retrieve(q))
+    monkeypatch.setattr(get_settings(), "kb_min_score", 0.999)
+    strict = asyncio.run(rag.retrieve(q))
+    assert 0 < len(strict) < len(loose)
+
+
+def test_local_corpus_files_sidecar_and_devanagari(local):
+    (local / "cooler.md").write_text("# \u0915\u0942\u0932\u0930 \u092a\u0902\u092a\n\u0915\u0942\u0932\u0930 \u0915\u093e \u092a\u093e\u0928\u0940 \u0928\u0939\u0940\u0902 \u0906 \u0930\u0939\u093e: \u092a\u0902\u092a \u0938\u093e\u092b \u0915\u0930\u0947\u0902\u0964", encoding="utf-8")
+    (local / "cooler.md.metadata.json").write_text(json.dumps({"metadataAttributes": {
+        "title": "Cooler pump", "source_url": "https://ifixit.com/g/9", "source": "ifixit",
+        "license": "CC BY-NC-SA 3.0"}}), encoding="utf-8")
+    (local / "README.md").write_text("zzyzx readme should never be indexed", encoding="utf-8")
+    (local / "plain-guide.md").write_text("Descale the zorblat kettle element with vinegar.", encoding="utf-8")
+    rag.reset_local_index()
+    cooler, water = "\u0915\u0942\u0932\u0930", "\u092a\u093e\u0928\u0940"
+    assert rag.tokenize(f"{cooler} \u0915\u093e {water}") == [cooler, water]   # matras stay inside words
+    out = asyncio.run(rag.retrieve(f"{cooler} {water}"))
+    assert out and out[0].title == "Cooler pump" and out[0].source == "ifixit"
+    assert out[0].source_url == "https://ifixit.com/g/9" and out[0].license == "CC BY-NC-SA 3.0"
+    assert asyncio.run(rag.retrieve("zzyzx readme")) == []
+    plain = asyncio.run(rag.retrieve("zorblat kettle descale"))
+    assert plain and plain[0].title == "plain guide" and plain[0].source == "manual" and plain[0].license is None
+
+
+def test_local_index_is_cached(local, monkeypatch):
+    asyncio.run(rag.retrieve("mixer jar"))
+    monkeypatch.setattr(rag, "playbook_docs", lambda: pytest.fail("index rebuilt"))
+    asyncio.run(rag.retrieve("mixer jar"))
+
+
+def test_falls_back_to_local_when_bedrock_kb_errors(local, monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "kb_id", "KB1")
+    monkeypatch.setattr(s, "bedrock_enabled", True)
+
+    def boom(kw):
+        raise RuntimeError("Operation not allowed")
+    _fake(monkeypatch, boom)
+    out = asyncio.run(rag.retrieve("repair mixer jar not spinning"))
+    assert out and out[0].title.startswith("Mixer grinder")
+
+
+def test_bedrock_disabled_skips_kb_and_uses_local(local, monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "kb_id", "KB1")
+    monkeypatch.setattr(s, "bedrock_enabled", False)
+    _fake(monkeypatch, lambda kw: pytest.fail("Bedrock must not be called"))
+    assert asyncio.run(rag.retrieve("repair mixer jar not spinning"))
+
+
+def test_ingest_local_writes_corpus_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(ingest_kb, "CORPUS_DIR", tmp_path / "corpus")
+    assert ingest_kb.main(["--playbooks", "--local"]) == 0
+    files = list((tmp_path / "corpus").glob("playbook-*.md"))
+    assert files and (tmp_path / "corpus" / (files[0].name + ".metadata.json")).exists()

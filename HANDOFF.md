@@ -4,6 +4,40 @@
 
 Verified by hand (outside the tests): the ffmpeg video helpers (re-encode, frame grab, audio extraction, silent clip) with a real ffmpeg, and `scripts/ingest_kb.py` against the real iFixit API (dry run). The PDF still hasn't been rendered (needs Pango, i.e. the Docker image).
 
+## Running on free plans
+
+The AWS account is on the **Free plan**: Bedrock returns "Operation not allowed", so Nova, Nova Canvas and Knowledge Bases are unavailable, and Gemini/Groq are free tier. The bot is built to run entirely on free services with `BEDROCK_ENABLED=false`:
+
+- **Groq:** text, vision, Whisper speech-to-text (`GROQ_API_KEY`).
+- **Gemini / Gemma on one free key** (`GEMINI_API_KEY`): video diagnosis, vision fallback, camera watcher; Gemini Live for the call.
+- **Pollinations** images (`app/ai/images.py`): free, keyless, gets the **text prompt only** (never the user's photo). A guide step without an image renders a numbered placeholder panel; the cover shows just the user's photo.
+- **Built-in manual search** (`app/knowledge/rag.py`): BM25 over the curated playbooks plus `app/knowledge/corpus/*.md` and `KB_LOCAL_DIR`; no Bedrock Knowledge Base. Normalised score = share of the best hit x idf-weighted query coverage, so `KB_MIN_SCORE` still applies.
+- **AWS free tier:** DynamoDB, S3, EventBridge Scheduler, SQS (+ Transcribe/Polly if the plan allows; `GET /api/diag/ai?secret=...` shows what works).
+
+Copy-paste env (`GROQ_SEARCH_MODEL` empty because `groq/compound` returns 404):
+
+```env
+BEDROCK_ENABLED=false
+# default ladders (leave as is, or set explicitly):
+TEXT_LADDER=groq,gemini-lite,gemma,gemini,bedrock
+VISION_LADDER=groq-vision,gemma,gemini-lite,gemini,bedrock
+VIDEO_LADDER=gemini-lite,gemini,bedrock
+WATCH_LADDER=gemma,groq-vision,gemini-lite,gemini,bedrock
+STT_LADDER=aws,groq,sarvam
+TTS_LADDER=aws,sarvam
+IMAGE_LADDER=bedrock,pollinations
+GROQ_API_KEY=<your free Groq key>
+GEMINI_API_KEY=<your free Google AI Studio key>
+GROQ_SEARCH_MODEL=
+KB_ID=
+```
+
+**Bake iFixit guides into the image:** `cd backend && python scripts/ingest_kb.py --playbooks --ifixit --local`, commit `backend/app/knowledge/corpus/`, redeploy (the Dockerfile copies `app/`). iFixit is CC BY-NC-SA 3.0; attribution is kept in each document and the PDF's Sources.
+
+**Expect and handle:** free-tier rate limits. A failing provider/model goes on a cooldown and the ladder moves to the next one; Pollinations cools down 60 s after 429/5xx/timeout; if everything is rate-limited the user gets an "overloaded, try again in a few minutes" message. Switching to Bedrock later is `BEDROCK_ENABLED=true` plus the ladders (and optionally `KB_ID`).
+
+Everything below that mentions Bedrock, Nova Canvas or the Knowledge Base applies **when Bedrock is enabled**.
+
 ## What changed
 
 ### 1. WhatsApp: one bot number for everyone
@@ -14,7 +48,7 @@ Verified by hand (outside the tests): the ffmpeg video helpers (re-encode, frame
 - Removed: per-user QR linking (`connect.py`), multi-session, wake word / "bye", and the self-chat and LID detection.
 - The website (`/`) now shows a **Chat on WhatsApp** button and a QR code for the bot's `wa.me` link (`GET /api/bot`).
 
-### 2. AI moved to AWS
+### 2. AI moved to AWS (when Bedrock is enabled; otherwise the free ladders above)
 | Job | Service | Code |
 |---|---|---|
 | Photo diagnosis, replies, translation | **Amazon Bedrock**: Nova Pro (vision) and Nova Lite (fast text), via the Converse API | `app/ai/bedrock.py`, `app/ai/llm.py` |
@@ -59,11 +93,11 @@ On a home-fix verdict (🟢 / 🟡), the bot builds a PDF in the background (~30
 - `LLM_PRIMARY=bedrock|gemini` chooses the first LLM (Gemini Flash is stronger at photo perception, Bedrock keeps it all-AWS). The other is the automatic fallback.
 - **Decide with data:** `python scripts/compare_models.py photos/` runs your own photos through both providers with the bot's real prompt and triage, and prints verdicts, confidence and latency side by side (`--csv out.csv` to save).
 
-### 6. Grounded guides (Bedrock Knowledge Base)
+### 6. Grounded guides (built-in search, or Bedrock Knowledge Base when enabled)
 - Triage still decides; the guide planner then retrieves repair-manual passages (`app/knowledge/rag.py`) from a Bedrock Knowledge Base (iFixit guides, curated playbooks, manufacturer PDFs) and writes steps **no deeper than the verdict's access depth**.
 - The PDF ends with a **Sources** section (title, URL, licence) of the passages actually used; the WhatsApp caption mentions it. iFixit is CC BY-NC-SA 3.0 (non-commercial, attribution).
-- No `KB_ID`, a slow KB (6 s) or an error means no passages and the guide is built exactly as before.
-- **Code:** `app/knowledge/rag.py`, `app/guide/planner.py`, `backend/scripts/ingest_kb.py`.
+- No `KB_ID` (or `BEDROCK_ENABLED=false`) uses the built-in BM25 index instead; a Bedrock KB error falls back to it too. No matching passage means the guide is built exactly as before.
+- **Code:** `app/knowledge/rag.py`, `app/knowledge/corpus.py` (shared document builders), `app/guide/planner.py`, `backend/scripts/ingest_kb.py` (`--local` writes into `app/knowledge/corpus/`).
 
 ### 7. Follow-ups, memory & impact
 - **Follow-ups:** after every verdict the bot checks in on WhatsApp on **day 1, 3 and 7** (`FOLLOWUP_DAYS`), only between 9:00 and 21:00 local time (`FOLLOWUP_WINDOW`, `TIMEZONE=Asia/Kolkata`). Numbered replies: 1 fixed · 2 still broken · 3 need help. Day 7 ends with "if anything else breaks, just type *jugaad*". Users can reply *stop* to opt out. `FOLLOWUPS_ENABLED` toggles it.
@@ -73,7 +107,7 @@ On a home-fix verdict (🟢 / 🟡), the bot builds a PDF in the background (~30
 
 ## Deploy checklist
 
-1. **AWS console**
+1. **AWS console** (skip the Bedrock/Knowledge Base items on the Free plan; see "Running on free plans")
    - [ ] Bedrock → Model access: enable **Nova Pro** and **Nova Lite** in **ap-south-1**, and **Nova Canvas** in **us-east-1**.
    - [ ] S3 bucket → set `S3_BUCKET`.
    - [ ] DynamoDB table (`pk` String, TTL `ttl`) → set `DYNAMODB_TABLE`.
@@ -89,6 +123,7 @@ On a home-fix verdict (🟢 / 🟡), the bot builds a PDF in the background (~30
    - Voice: `VOICE_PROVIDER`
    - Guide: `GUIDE_*`
    - LLM/video: `LLM_PRIMARY`, `BEDROCK_VIDEO_MODEL`, `VIDEO_MAX_SECONDS`
+   - Free plan: `BEDROCK_ENABLED`, `TEXT_LADDER`, `VISION_LADDER`, `VIDEO_LADDER`, `WATCH_LADDER`, `STT_LADDER`, `TTS_LADDER`, `IMAGE_LADDER`, `GEMMA_MODEL`, `GROQ_VISION_MODEL`, `GROQ_STT_MODEL`, `KB_LOCAL_DIR`
    - Knowledge Base: `KB_ID`, `KB_REGION`, `KB_RESULTS`, `KB_MIN_SCORE`, `KB_S3_PREFIX`
    - `BOT_NUMBER`
    - Follow-ups: `FOLLOWUPS_ENABLED`, `FOLLOWUP_DAYS`, `FOLLOWUP_WINDOW`, `TIMEZONE`, `FOLLOWUP_QUEUE_URL`, `FOLLOWUP_QUEUE_ARN`, `FOLLOWUP_SCHEDULER_ROLE_ARN`, `TECHNICIAN_VISIT_INR`

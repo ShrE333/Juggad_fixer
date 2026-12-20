@@ -87,6 +87,24 @@ async def extract_frame(data: bytes) -> bytes:
     return out
 
 
+async def extract_frames(data: bytes, n: int = 4) -> list[bytes]:
+    """n JPEG frames evenly spaced through the clip (centres of n equal slices), in time order."""
+    with _tmp(data) as src:
+        try:
+            dur = await _duration(src)
+        except (RuntimeError, ValueError):
+            dur = 0.0
+        frames: list[bytes] = []
+        for i in range(n):
+            at = dur * (i + 0.5) / n if dur > 0 else float(i)
+            out = await _frame_at(src, at)
+            if out:
+                frames.append(out)
+    if not frames:
+        raise RuntimeError("ffmpeg produced no frames")
+    return frames
+
+
 async def _frame_at(path: str, at: float) -> bytes:
     return await _run("ffmpeg", "-loglevel", "error", "-ss", f"{at:.2f}", "-i", path, "-frames:v", "1",
                       "-vf", "scale='min(1280,iw)':-2", "-q:v", "3", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")

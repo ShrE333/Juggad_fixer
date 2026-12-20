@@ -27,8 +27,15 @@ def cerr(code, msg="x"):
 def _clean(monkeypatch):
     s = get_settings()
     for k, v in dict(llm_primary="bedrock", groq_api_key="", gemini_api_key="", bedrock_model="m-main",
-                     bedrock_fast_model="m-fast", bedrock_video_model="", webhook_secret="sek").items():
+                     bedrock_fast_model="m-fast", bedrock_video_model="", webhook_secret="sek",
+                     gemini_model="g-main", gemini_lite_model="g-lite", gemini_watch_model="",
+                     groq_search_model="groq/search", bedrock_enabled=True,
+                     text_ladder="bedrock,groq,gemini", vision_ladder="bedrock,gemini", video_ladder="bedrock,gemini",
+                     watch_ladder="gemini-lite,gemini,bedrock").items():
         monkeypatch.setattr(s, k, v, raising=False)
+    monkeypatch.setitem(gemini._resolved, "text", "g-main")      # no model listing over the network
+    monkeypatch.setitem(gemini._resolved, "lite", "g-lite")
+    groq._disabled.clear()
     bedrock.reset_breakers()
     llm.reset_cooldowns()
     diagnostics.clear()
@@ -96,7 +103,45 @@ def test_credential_errors_are_global(monkeypatch):
     assert not bedrock.available() and not bedrock.available("m-fast")
 
 
+def test_operation_not_allowed_opens_global_breaker(monkeypatch):
+    fake = _fake_bedrock(monkeypatch, **{"m-main": cerr("ValidationException", "Operation not allowed")})
+    with pytest.raises(ClientError):
+        run(bedrock.converse_json("s", "p"))
+    assert "*" in bedrock._breakers and "m-main" not in bedrock._breakers
+    assert 590 < bedrock._breakers["*"][0] - time.monotonic() <= 600
+    assert not bedrock.available() and not bedrock.available("m-fast")
+    with pytest.raises(RuntimeError, match="circuit breaker"):
+        run(bedrock.converse_text("s", "p", fast=True))      # the fast model is skipped too
+    assert fake.calls == ["m-main"]
+    st = bedrock.breaker_state()
+    assert st["*"]["open"] and "Operation not allowed" in st["*"]["reason"]
+
+
 # ------------------------------------------------------------------ Gemini / Groq cooldowns + routing
+class FakeGemini:
+    """google-genai client stand-in: raises per-model errors, else answers {"by": <model>}."""
+
+    def __init__(self, errors=None):
+        self.errors, self.calls = errors or {}, []
+        self.aio = SimpleNamespace(models=SimpleNamespace(generate_content=self._gen))
+
+    async def _gen(self, model, contents, config):
+        self.calls.append(model)
+        if model in self.errors:
+            raise self.errors[model]
+        return SimpleNamespace(text=f'{{"by": "{model}"}}')
+
+
+def _fake_gemini(monkeypatch, **errors):
+    fake = FakeGemini({k.replace("_", "-"): v for k, v in errors.items()})
+    monkeypatch.setattr(gemini, "client", lambda: fake)
+    return fake
+
+
+DAILY_429 = ("429 RESOURCE_EXHAUSTED. Quota exceeded for metric: generate_content_free_tier_requests, limit: 20, "
+             "quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier. RetryInfo retryDelay: '2681s'")
+
+
 def _stub_providers(monkeypatch, bedrock_fn=None, gemini_fn=None, groq_fn=None):
     calls = []
 
@@ -110,7 +155,8 @@ def _stub_providers(monkeypatch, bedrock_fn=None, gemini_fn=None, groq_fn=None):
         return {"by": name}
 
     monkeypatch.setattr(bedrock, "converse_json", wrap("bedrock", bedrock_fn or (lambda *a, **k: ok("bedrock"))))
-    monkeypatch.setattr(gemini, "generate_json", wrap("gemini", gemini_fn or (lambda *a, **k: ok("gemini"))))
+    if gemini_fn is not False:
+        monkeypatch.setattr(gemini, "generate_json", wrap("gemini", gemini_fn or (lambda *a, **k: ok("gemini"))))
     monkeypatch.setattr(groq, "generate_json", wrap("groq", groq_fn or (lambda *a, **k: ok("groq"))))
     return calls
 
@@ -119,22 +165,20 @@ def test_gemini_429_cooldown_skips_then_retries(monkeypatch):
     s = get_settings()
     monkeypatch.setattr(s, "llm_primary", "gemini")
     monkeypatch.setattr(s, "gemini_api_key", "k")
-
-    async def g429(*a, **k):
-        raise RuntimeError("429 RESOURCE_EXHAUSTED. Please retry in 34.5s")
-
-    calls = _stub_providers(monkeypatch, gemini_fn=g429)
+    monkeypatch.setattr(s, "text_ladder", "bedrock,gemini,gemini-lite")
+    fake = _fake_gemini(monkeypatch, g_main=RuntimeError("429 RESOURCE_EXHAUSTED. Please retry in 34.5s"),
+                        g_lite=RuntimeError("429 RESOURCE_EXHAUSTED. Please retry in 34.5s"))
+    _stub_providers(monkeypatch, gemini_fn=False)            # False = keep the real Gemini ladder
     assert run(llm.generate_json("s", "p")) == {"by": "bedrock"}
-    assert calls == ["gemini", "bedrock"]
+    assert fake.calls == ["g-main", "g-lite"]
     assert 30 < llm.cooling("gemini") <= 35                  # honours the server's retry delay
-    calls.clear()
+    fake.calls.clear()
     assert run(llm.generate_json("s", "p")) == {"by": "bedrock"}
-    assert calls == ["bedrock"]                              # gemini skipped while cooling
+    assert fake.calls == []                                  # gemini skipped while every model cools
     assert llm.cooldown_state()["gemini"]["cooling"]
-    llm._cooldowns["gemini"] = (time.monotonic() - 1, "expired")
-    calls.clear()
+    gemini._cooldowns.clear()                                # cooldowns ended
     run(llm.generate_json("s", "p"))
-    assert calls[0] == "gemini"                              # retried once the cooldown ended
+    assert fake.calls[0] == "g-main"                         # retried once the cooldown ended
 
 
 def test_retry_delay_is_capped_and_5xx_is_short():
@@ -179,7 +223,7 @@ def test_when_everything_cools_down_the_soonest_is_still_tried(monkeypatch):
     monkeypatch.setattr(get_settings(), "gemini_api_key", "k")
     now = time.monotonic()
     bedrock._breakers["*"] = (now + 500, "down")
-    llm._cooldowns["gemini"] = (now + 5, "429")
+    gemini._cooldowns.update({"g-main": (now + 5, "429"), "g-lite": (now + 9, "429")})
     calls = _stub_providers(monkeypatch)
     assert run(llm.generate_json("s", "p")) == {"by": "gemini"}
     assert calls == ["gemini"]
@@ -197,42 +241,74 @@ def test_ring_buffer_strips_digit_runs_and_caps():
 
 
 # ------------------------------------------------------------------ /api/diag/ai
-def test_diag_ai_one_row_per_provider_without_tripping_breakers(monkeypatch):
+def test_diag_ai_one_row_per_ladder_entry_without_tripping_breakers(monkeypatch):
     from fastapi.testclient import TestClient
 
     from app import main
+    from app.ai import voice
 
     s = get_settings()
-    monkeypatch.setattr(s, "gemini_api_key", "k")
-    monkeypatch.setattr(s, "groq_api_key", "g")
-    monkeypatch.setattr(s, "bedrock_video_model", "m-video")
+    for k, v in dict(gemini_api_key="k", groq_api_key="g", bedrock_video_model="m-video", s3_bucket="",
+                     sarvam_api_key="", text_ladder="groq,gemini,bedrock",
+                     vision_ladder="groq-vision,gemma,gemini-lite,bedrock", video_ladder="bedrock",
+                     watch_ladder="gemma", stt_ladder="groq,aws", tts_ladder="aws").items():
+        monkeypatch.setattr(s, k, v)
     _fake_bedrock(monkeypatch, **{"m-main": cerr("AccessDeniedException", "no access"),
                                   "m-video": cerr("ValidationException", "bad model")})
 
     async def g_text():
         return "gem-model"
 
-    async def g_json(*a, **k):
-        raise RuntimeError("429 RESOURCE_EXHAUSTED")
+    async def g_lite():
+        return "gem-lite"
+
+    pinged = []
+
+    async def g_ping(model, image=None):
+        pinged.append((model, image is not None))
+        if model == "gem-model":
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+        return "ok"
 
     async def gr(*a, **k):
         return "ok"
 
+    async def gr_vision(image):
+        assert image[0][:2] == bytes([0xFF, 0xD8])                # a tiny generated JPEG
+        return "ok"
+
+    async def gr_models():
+        return ["whisper-large-v3-turbo"]
+
     monkeypatch.setattr(gemini, "text_model", g_text)
-    monkeypatch.setattr(gemini, "generate_json", g_json)
+    monkeypatch.setattr(gemini, "lite_model", g_lite)
+    monkeypatch.setattr(gemini, "ping", g_ping)
     monkeypatch.setattr(groq, "generate_text", gr)
+    monkeypatch.setattr(groq, "ping_vision", gr_vision)
+    monkeypatch.setattr(groq, "list_models", gr_models)
+    monkeypatch.setattr(voice.aws_voice, "_client", lambda service, region: SimpleNamespace(
+        describe_voices=lambda **kw: {}, list_transcription_jobs=lambda **kw: {}))
     c = TestClient(main.app)
     assert c.get("/api/diag/ai").status_code == 401
     body = c.get("/api/diag/ai", params={"secret": "sek"}).json()
-    rows = {r["provider"]: r for r in body["results"]}
-    assert set(rows) == {"bedrock", "bedrock-fast", "bedrock-video", "gemini", "groq"}
-    assert rows["bedrock"]["ok"] is False and "AccessDenied" in rows["bedrock"]["error"]
-    assert rows["bedrock-fast"]["ok"] and rows["bedrock-fast"]["model"] == "m-fast"
-    assert rows["gemini"]["model"] == "gem-model" and "RESOURCE_EXHAUSTED" in rows["gemini"]["error"]
-    assert rows["groq"]["ok"] and all("ms" in r for r in rows.values()) and body["ok"] is False
-    assert bedrock._breakers == {} and not llm.cooldown_state()["gemini"]["cooling"]   # the test trips nothing
+    rows = {r["role"]: r for r in body["results"]}
+    assert set(rows) == {"text:groq", "text:gemini", "text:bedrock", "vision:groq-vision", "vision:gemma",
+                         "vision:gemini-lite", "vision:bedrock", "video:bedrock", "watch:gemma", "stt:groq", "tts:aws"}
+    assert rows["text:bedrock"]["ok"] is False and "AccessDenied" in rows["text:bedrock"]["error"]
+    assert rows["video:bedrock"]["model"] == "m-video" and not rows["video:bedrock"]["ok"]
+    assert rows["text:gemini"]["model"] == "gem-model" and "RESOURCE_EXHAUSTED" in rows["text:gemini"]["error"]
+    assert rows["vision:gemini-lite"]["model"] == "gem-lite" and rows["vision:gemini-lite"]["ok"]
+    assert rows["vision:gemma"]["ok"] and rows["watch:gemma"]["ok"] and rows["vision:groq-vision"]["ok"]
+    assert rows["text:groq"]["ok"] and rows["stt:groq"]["ok"] and rows["tts:aws"]["ok"]
+    assert all("ms" in r for r in rows.values()) and body["ok"] is False
+    assert pinged.count(("gemma-3-27b-it", True)) == 1                      # vision + watch share one image ping
+    assert bedrock._breakers == {} and not gemini._cooldowns and not llm.cooldown_state()["gemini"]["cooling"]
+    assert voice.aws_cooling() == 0
     d = c.get("/api/diag", params={"secret": "sek"}).json()
-    assert "recent_errors" in d and "breakers" in d and "bedrock" in d["breakers"] and "gemini" in d["breakers"]
+    assert d["ladders"]["vision"]["ladder"] == ["groq-vision", "gemma", "gemini-lite", "bedrock"]
+    assert d["ladders"]["vision"]["usable"] == ["groq-vision", "gemma", "gemini-lite", "bedrock"]
+    assert d["ladders"]["stt"]["usable"] == ["groq"]                        # aws needs an S3 bucket
+    assert "recent_errors" in d and "breakers" in d and "bedrock" in d["breakers"] and "gemini" in d["breakers"] and "models" in d["breakers"]["gemini"]
 
 
 # ------------------------------------------------------------------ WhatsApp message
@@ -350,12 +426,12 @@ def test_vision_check_falls_back_to_bedrock_when_gemini_raises(monkeypatch):
     monkeypatch.setattr(bedrock, "converse_json", b)
     out = run(wt.vision_check("closer", b"A", b"B"))
     assert out["done"] and seen == {"system": wt.WATCH_SYSTEM, "n": 2, "fast": True, "t": 0.0}
-    assert llm.cooling("gemini") > 0                         # the 429 started a cooldown
+    assert llm.cooling("gemini") == 0                        # (the stub bypassed the per-model cooldown)
 
 
 def test_vision_check_skips_gemini_while_cooling(monkeypatch):
     monkeypatch.setattr(get_settings(), "gemini_api_key", "k")
-    llm._cooldowns["gemini"] = (time.monotonic() + 30, "429")
+    gemini._cooldowns.update({m: (time.monotonic() + 30, "429") for m in ("g-main", "g-lite")})
 
     async def g(*a, **k):
         raise AssertionError("gemini must not be called while cooling down")
@@ -366,3 +442,151 @@ def test_vision_check_skips_gemini_while_cooling(monkeypatch):
     monkeypatch.setattr(gemini, "generate_json", g)
     monkeypatch.setattr(bedrock, "converse_json", b)
     assert run(wt.vision_check("x", None, b"B")) == {"waiting_for_camera": False}
+
+
+def test_vision_check_tries_lite_first_then_main_then_bedrock(monkeypatch):
+    monkeypatch.setattr(get_settings(), "gemini_api_key", "k")
+    fake = _fake_gemini(monkeypatch)
+    out = run(wt.vision_check("closer", b"A", b"B"))
+    assert out == {"by": "g-lite"} and fake.calls == ["g-lite"]          # cheapest model first
+
+    fake = _fake_gemini(monkeypatch, g_lite=RuntimeError(DAILY_429))
+    assert run(wt.vision_check("closer", b"A", b"B")) == {"by": "g-main"}
+    assert fake.calls == ["g-lite", "g-main"]
+    fake.calls.clear()
+    run(wt.vision_check("closer", b"A", b"B"))
+    assert fake.calls == ["g-main"]                                      # lite is cooling for the day
+
+    fake = _fake_gemini(monkeypatch, g_lite=RuntimeError(DAILY_429), g_main=RuntimeError(DAILY_429))
+    gemini.reset_cooldowns()
+    seen = {}
+
+    async def b(system, prompt, images, temperature=0.2, fast=False):
+        seen["fast"] = fast
+        return {"waiting_for_camera": True, "done": False}
+
+    monkeypatch.setattr(bedrock, "converse_json", b)
+    run(wt.vision_check("x", None, b"B"))
+    assert fake.calls == ["g-lite", "g-main"] and seen == {"fast": True}
+
+
+def test_watch_model_setting_overrides_lite(monkeypatch):
+    monkeypatch.setattr(get_settings(), "gemini_watch_model", "g-watch")
+    assert run(gemini.watch_models()) == ["g-watch", "g-main"]
+    monkeypatch.setattr(get_settings(), "gemini_watch_model", "off")
+    assert run(gemini.watch_models()) == ["g-main"]
+
+
+def test_watcher_respects_max_checks():
+    async def scenario():
+        n = {"checks": 0}
+
+        async def never(*_):
+            n["checks"] += 1
+            return {"waiting_for_camera": True, "done": False}
+
+        nudges, states = [], []
+
+        async def nudge(seen):
+            nudges.append(seen)
+
+        async def on_state(st):
+            states.append(st)
+
+        w_ = CameraWatcher(get_frame=lambda: b"f", nudge=nudge, check=never, interval_s=0.01, max_s=5.0,
+                           max_checks=3, on_state=on_state)
+        w_.on_agent_turn_complete("Show me.")
+        await asyncio.sleep(0.4)
+        assert n["checks"] == 3 and states == ["watching", "idle"] and nudges == []
+    run(scenario())
+
+
+# ------------------------------------------------------------------ per-model Gemini quota
+def test_daily_quota_cools_only_that_model_for_the_parsed_delay(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "gemini_api_key", "k")
+    fake = _fake_gemini(monkeypatch, g_main=RuntimeError(DAILY_429))
+    assert run(gemini.generate_json("s", "p")) == {"by": "g-lite"}      # same call falls to the lite model
+    assert fake.calls == ["g-main", "g-lite"]
+    assert 2670 < gemini.model_cooling("g-main") <= 2681 + 1e-6  # float slack on monotonic maths
+    assert gemini.model_cooling("g-lite") == 0
+    fake.calls.clear()
+    assert run(gemini.generate_json("s", "p")) == {"by": "g-lite"}
+    assert fake.calls == ["g-lite"]                                      # main skipped while cooling
+    assert llm.cooling("gemini") == 0                                    # one usable model = still routable
+    st = llm.cooldown_state()["gemini"]
+    assert not st["cooling"] and st["models"]["g-main"]["seconds_left"] > 2600
+    assert not st["models"]["g-lite"]["cooling"]
+
+
+def test_short_429_is_capped_and_daily_is_capped_at_24h():
+    assert gemini.cooldown_for(RuntimeError("429 RESOURCE_EXHAUSTED retryDelay: '600s'"))[0] == 60
+    assert gemini.cooldown_for(RuntimeError("429 RESOURCE_EXHAUSTED"))[0] == 30
+    assert gemini.cooldown_for(RuntimeError("quota PerDay retryDelay: '999999s'"))[0] == 24 * 3600
+    assert gemini.cooldown_for(RuntimeError("503 UNAVAILABLE"))[0] == 10
+    assert gemini.cooldown_for(ValueError("bad json")) is None
+
+
+def test_all_gemini_models_cooling_text_goes_to_groq_and_images_fail(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "llm_primary", "gemini")
+    monkeypatch.setattr(s, "gemini_api_key", "k")
+    monkeypatch.setattr(s, "groq_api_key", "g")
+    now = time.monotonic()
+    gemini._cooldowns.update({"g-main": (now + 900, "daily"), "g-lite": (now + 900, "daily")})
+    bedrock._breakers["*"] = (now + 500, "down")
+    fake = _fake_gemini(monkeypatch)
+    calls = _stub_providers(monkeypatch, gemini_fn=False, bedrock_fn=None)
+    assert llm.cooling("gemini") > 800
+    assert run(llm.generate_json("s", "p")) == {"by": "groq"}            # text: skips gemini and bedrock
+    assert calls == ["groq"] and fake.calls == []
+
+    async def boom(*a, **k):
+        raise RuntimeError("429 RESOURCE_EXHAUSTED")
+
+    fake.aio.models.generate_content = boom
+    _stub_providers(monkeypatch, gemini_fn=False, bedrock_fn=boom)
+    with pytest.raises(llm.AllProvidersFailed):
+        run(llm.generate_json("s", "p", images=[(b"x", "image/jpeg")]))
+
+
+# ------------------------------------------------------------------ Groq
+def test_groq_404_disables_only_that_model(monkeypatch):
+    import httpx
+
+    s = get_settings()
+    monkeypatch.setattr(s, "groq_api_key", "g")
+    monkeypatch.setattr(s, "groq_model", "chat-model")
+    sent = []
+
+    async def post(url, headers=None, json=None):
+        sent.append(json["model"])
+        code = 404 if json["model"] == "groq/search" else 200
+        body = {"choices": [{"message": {"content": "hi"}}]}
+        return httpx.Response(code, json=body, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(groq._http, "post", post)
+    with pytest.raises(httpx.HTTPStatusError):
+        run(groq.web_answer("q"))
+    assert groq.model_disabled("groq/search") and not groq.model_disabled("chat-model")
+    with pytest.raises(RuntimeError, match="disabled"):
+        run(groq.web_answer("q"))
+    assert sent == ["groq/search"]                                       # second call never hit the network
+    assert run(groq.generate_text("s", "p")) == "hi" and sent[-1] == "chat-model"
+
+
+def test_warranty_skips_groq_without_a_search_model(monkeypatch):
+    from app.agent import warranty
+    from app.agent.case import Case
+
+    s = get_settings()
+    monkeypatch.setattr(s, "groq_api_key", "g")
+    monkeypatch.setattr(s, "groq_search_model", "")
+
+    async def boom(*a, **k):
+        raise AssertionError("groq search must be skipped")
+
+    monkeypatch.setattr(groq, "web_answer", boom)
+    case = Case(chat_id="c")
+    case.device.brand = "Acme"
+    assert run(warranty.lookup(case)) is None

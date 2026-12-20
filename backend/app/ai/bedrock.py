@@ -5,7 +5,8 @@ a broken video model can't disable the text model:
   * configuration errors (bad/unknown model id, no access, bad credentials) open a 10-minute breaker -
     they never fix themselves, and retrying only adds latency before the fallback provider;
   * throttling / quota errors open a 30-second breaker, so a burst doesn't make every call wait on Bedrock.
-Credential-level errors (no/expired/unrecognised credentials) apply to every model, so they use the "*" key.
+Credential-level errors (no/expired/unrecognised credentials) and an account-level block ("Operation not
+allowed") apply to every model, so they use the "*" key.
 """
 
 from __future__ import annotations
@@ -77,7 +78,8 @@ def _trip(model: str, e: Exception) -> None:
         code = "NoCredentialsError"
     elif isinstance(e, ClientError):
         code = e.response.get("Error", {}).get("Code", "")
-    if code == "ValidationException" and not any(h in str(e).lower() for h in _MODEL_CONFIG_HINTS):
+    account_blocked = code == "ValidationException" and "operation not allowed" in str(e).lower()
+    if code == "ValidationException" and not account_blocked and not any(h in str(e).lower() for h in _MODEL_CONFIG_HINTS):
         return  # a bad request, not a broken model: fall through to the next provider, no breaker
     if code == "NoCredentialsError" or code in _CONFIG_CODES:
         seconds = CONFIG_BREAKER_S
@@ -85,7 +87,7 @@ def _trip(model: str, e: Exception) -> None:
         seconds = THROTTLE_BREAKER_S
     else:
         return
-    key = "*" if code == "NoCredentialsError" or code in _GLOBAL_CODES else model
+    key = "*" if code == "NoCredentialsError" or code in _GLOBAL_CODES or account_blocked else model
     _breakers[key] = (time.monotonic() + seconds, f"{code}: {str(e)[:160]}")
     log.warning("bedrock %s unavailable for %ss: %s", key if key != "*" else "(all models)", seconds, e)
 
@@ -175,9 +177,10 @@ async def ping(model: str) -> str:
 
 async def converse_json(
     system: str, prompt: str, images: list[tuple[bytes, str]] | None = None,
-    temperature: float = 0.2, fast: bool = False,
+    temperature: float = 0.2, fast: bool = False, video: tuple[bytes, str] | None = None,
 ) -> dict:
-    req = _request(system, prompt, images, temperature, fast, "\nReturn ONLY valid JSON, no prose, no code fences.")
+    req = _request(system, prompt, images, temperature, fast,
+                   "\nReturn ONLY valid JSON, no prose, no code fences.", video)
     return parse_json(await _converse(req))
 
 

@@ -31,7 +31,8 @@ def client_error(code, msg="x"):
 def reset(monkeypatch):
     bedrock.reset_breakers()
     s = get_settings()
-    for k, v in dict(groq_api_key="", gemini_api_key="", sarvam_api_key="", s3_bucket="", voice_provider="aws").items():
+    for k, v in dict(groq_api_key="", gemini_api_key="", sarvam_api_key="", s3_bucket="", voice_provider="aws",
+                     bedrock_enabled=True, text_ladder="bedrock,groq,gemini", vision_ladder="bedrock,gemini").items():
         monkeypatch.setattr(s, k, v, raising=False)
     yield
     bedrock.reset_breakers()
@@ -164,7 +165,7 @@ def test_llm_falls_back_to_groq_then_gemini(monkeypatch):
     async def groq_ok(system, prompt, *a, **k):
         return {"via": "groq"}
 
-    async def gem_ok(system, prompt, images=None):
+    async def gem_ok(system, prompt, images=None, **kw):
         return {"via": "gemini", "text": "g"}
     stub(monkeypatch, "converse_json", bedrock, boom)
     stub(monkeypatch, "converse_text", bedrock, boom)
@@ -230,6 +231,7 @@ def test_transcribe_raises_when_nothing_configured():
 
 def test_transcribe_sarvam_primary_does_not_use_aws_without_bucket(monkeypatch):
     monkeypatch.setattr(get_settings(), "voice_provider", "sarvam")
+    monkeypatch.setattr(get_settings(), "sarvam_api_key", "k")
     assert voice._order(stt=True) == ["sarvam"]
     monkeypatch.setattr(get_settings(), "s3_bucket", "b")
     assert voice._order(stt=True) == ["sarvam", "aws"]

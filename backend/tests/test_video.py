@@ -22,7 +22,9 @@ def run(coro):
 def _settings(monkeypatch):
     s = get_settings()
     for k, v in dict(llm_primary="bedrock", groq_api_key="g", gemini_api_key="k",
-                     bedrock_video_model="", bedrock_model="m-main").items():
+                     bedrock_video_model="", bedrock_model="m-main", bedrock_enabled=True,
+                     text_ladder="bedrock,groq,gemini", vision_ladder="bedrock,gemini",
+                     video_ladder="bedrock,gemini").items():
         monkeypatch.setattr(s, k, v, raising=False)
     bedrock.reset_breakers()
     w._seen_ids.clear()

@@ -5,13 +5,13 @@ Each document gets a `<name>.metadata.json` sidecar so retrieved passages carry 
 
   python scripts/ingest_kb.py --playbooks --ifixit keyboard "mixer grinder" --bucket my-bucket
   python scripts/ingest_kb.py --ifixit --out ./kb-docs --dry-run     # write locally, no AWS
+  python scripts/ingest_kb.py --playbooks --ifixit --local           # free: bake into app/knowledge/corpus/
   python scripts/ingest_kb.py --playbooks --sync --kb-id ABC --data-source-id XYZ
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import sys
@@ -23,64 +23,17 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.knowledge.corpus import LICENSE, Doc, ifixit_doc, playbook_docs, sidecar, slug  # noqa: E402,F401  (re-exported)
+
+CORPUS_DIR = Path(__file__).resolve().parents[1] / "app" / "knowledge" / "corpus"
 IFIXIT = "https://www.ifixit.com/api/2.0"
 UA = "JugaadFixer-KB-Ingest/1.0 (AWS Winter Hacks hackathon; repair assistant)"
-LICENSE = "CC BY-NC-SA 3.0"
 DEFAULT_ITEMS = [
     "keyboard", "laptop", "smartphone", "mixer grinder", "ceiling fan", "table fan", "pressure cooker", "iron",
     "kettle", "induction cooktop", "washing machine", "refrigerator", "bicycle", "tap", "chair", "zipper",
     "headphones", "TV remote", "router", "power bank", "toaster", "water purifier", "geyser", "air cooler",
     "gas stove",
 ]
-Doc = tuple[str, str, dict]  # (file name, markdown body, metadata attributes)
-
-
-def slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60] or "doc"
-
-
-def sidecar(attrs: dict) -> str:
-    """Bedrock KB metadata file for one document."""
-    return json.dumps({"metadataAttributes": {k: v for k, v in attrs.items() if v}}, ensure_ascii=False, indent=1)
-
-
-# ---- iFixit ----------------------------------------------------------------------
-
-def _names(items) -> list[str]:
-    out = []
-    for i in items or []:
-        out.append(str(i.get("text") or i.get("name") or i.get("type") or "").strip() if isinstance(i, dict) else str(i).strip())
-    return [n for n in out if n]
-
-
-def ifixit_doc(g: dict) -> Doc | None:
-    """iFixit guide JSON -> (filename, markdown, metadata). None when it has no usable steps."""
-    steps = []
-    for st in g.get("steps") or []:
-        text = " ".join(t for t in ((ln.get("text_raw") or "").strip() for ln in st.get("lines") or []) if t)
-        if text:
-            steps.append(text)
-    title = (g.get("title") or "").strip()
-    if not (title and steps):
-        return None
-    device = (g.get("category") or g.get("device") or "").strip()
-    if device and device.lower() not in title.lower():
-        title = f"{device} {title}"  # "Keyboard" alone says nothing in retrieval or the PDF's sources
-    url = g.get("url") or ""
-    out = [f"# {title}", ""]
-    if device:
-        out.append(f"Device / category: {device}")
-    if g.get("difficulty"):
-        out.append(f"Difficulty: {g['difficulty']}")
-    if tools := _names(g.get("tools")):
-        out.append("Tools: " + ", ".join(tools))
-    if parts := _names(g.get("parts")):
-        out.append("Parts: " + ", ".join(parts))
-    out += ["", "## Steps", ""] + [f"{i}. {t}" for i, t in enumerate(steps, 1)]
-    out += ["", f"Source: {url}", f"License: iFixit, {LICENSE}"]
-    name = f"ifixit-{g.get('guideid', '')}-{slug(title)}.md"
-    return name, "\n".join(out) + "\n", {"title": title, "source_url": url, "source": "ifixit",
-                                         "license": LICENSE, "device": device}
 
 
 def _get(c: httpx.Client, url: str, **params) -> dict | None:
@@ -115,27 +68,6 @@ def fetch_ifixit(queries: list[str], per_item: int, delay: float = 0.5) -> list[
                 if g and (d := ifixit_doc(g)):
                     docs.append(d)
             print(f"ifixit '{q}': {len(docs)} guides so far")
-    return docs
-
-
-# ---- playbooks / local manuals -------------------------------------------------------
-
-def playbook_docs() -> list[Doc]:
-    from app.knowledge import load_kb
-    docs = []
-    for d in load_kb().values():
-        for f in d.faults.values():
-            if not f.steps:
-                continue
-            title = f"{d.label}: {f.label}"
-            body = [f"# {title}", ""]
-            if f.symptoms:
-                body.append(f"Symptoms: {', '.join(f.symptoms)}")
-            if f.tools:
-                body.append(f"Tools: {', '.join(f.tools)}")
-            body += ["", "## Steps", ""] + [f"{i}. {s}" for i, s in enumerate(f.steps, 1)]
-            docs.append((f"playbook-{d.key}-{f.key}.md", "\n".join(body) + "\n",
-                         {"title": title, "source": "playbook", "device": d.label}))
     return docs
 
 
@@ -192,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bucket", default=os.getenv("S3_BUCKET") or s.s3_bucket)
     ap.add_argument("--prefix", default=s.kb_s3_prefix)
     ap.add_argument("--out", type=Path, help="local output folder (default: a temp folder)")
+    ap.add_argument("--local", action="store_true",
+                    help="write into backend/app/knowledge/corpus/ (ships in the image; no AWS needed)")
     ap.add_argument("--dry-run", action="store_true", help="write locally only, no S3 upload")
     ap.add_argument("--sync", action="store_true", help="start a Bedrock ingestion job and wait for it")
     ap.add_argument("--kb-id", default=s.kb_id)
@@ -208,10 +142,10 @@ def main(argv: list[str] | None = None) -> int:
     if not (docs or manuals or a.sync):
         ap.error("nothing to do: pass --ifixit, --playbooks, --manuals and/or --sync")
     if docs or manuals:
-        out = a.out or Path(tempfile.mkdtemp(prefix="jugaad-kb-"))
+        out = a.out or (CORPUS_DIR if a.local else Path(tempfile.mkdtemp(prefix="jugaad-kb-")))
         files = write_local(out, docs, manuals)
         print(f"{len(docs)} documents + {len(manuals)} PDFs written to {out}")
-        if not a.dry_run:
+        if not (a.dry_run or a.local):
             if not a.bucket:
                 ap.error("--bucket (or S3_BUCKET) is required to upload")
             upload(files, a.bucket, a.prefix)

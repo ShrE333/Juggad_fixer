@@ -2,11 +2,59 @@
 
 **An AI repair expert on WhatsApp, for anything broken.** Message the Jugaad Fixer number with a photo or a voice note (any Indian language). It decides what you can safely fix at home and what needs an expert, then guides you with an **illustrated step-by-step PDF**, guided chat repair, or a live video call.
 
-Built for the AWS **Winter Hacks** challenge. AI, voice and storage run on AWS (Bedrock, Transcribe, Polly, S3, DynamoDB, EventBridge Scheduler, SQS, EC2). Only the live video call uses Gemini Live.
+Built for the AWS **Winter Hacks** challenge. Storage and scheduling run on AWS (S3, DynamoDB, EventBridge Scheduler, SQS, EC2); AI and voice run on AWS (Bedrock, Transcribe, Polly) **when Bedrock is enabled**, or entirely on free tiers (Groq, Gemini/Gemma, Pollinations) otherwise, see [Running on free plans](#running-on-free-plans). The live video call uses Gemini Live.
 
 > Photo of a broken mixer, phone, fan, chair, bicycle or tap → 1 to 3 questions a technician would ask → **clear, explainable verdict** → illustrated PDF guide and guided repair (or what to tell the technician, with warranty info found in the background).
 
 **Business-number mode:** the owner links ONE WhatsApp number to WAHA. Anyone who messages that number talks to the bot, one private conversation per sender. Groups, channels and status are ignored.
+
+---
+
+## Running on free plans
+
+Everything works without paid AI. On the AWS **Free plan** Bedrock answers "Operation not allowed" (so Nova, Nova Canvas and Knowledge Bases are unavailable), and Gemini/Groq are on their free tiers. Set `BEDROCK_ENABLED=false` and the bot runs on this stack:
+
+| Job | Free provider |
+|---|---|
+| Text, photo diagnosis, voice-note transcription (Whisper) | **Groq** (`GROQ_API_KEY`) |
+| Video diagnosis, vision fallback, camera watcher | **Gemini / Gemma** on one free `GEMINI_API_KEY` (Gemma has its own larger quota) |
+| Live video call | **Gemini Live** (same key) |
+| Step illustrations in the PDF | **Pollinations** (keyless; receives only the text prompt, never your photo or personal data). Without an image the PDF shows a numbered panel for that step |
+| Repair manuals for grounded guides | **Built-in search** (BM25 over our playbooks + `app/knowledge/corpus/`), no Bedrock Knowledge Base |
+| Storage, follow-ups | AWS free tier: **DynamoDB, S3, EventBridge Scheduler, SQS** |
+| Voice transcription / voice replies | **Transcribe / Polly** if your plan allows them (check `GET /api/diag/ai?secret=...`), else Groq Whisper (STT) and Sarvam (TTS) via the ladders |
+
+Copy-paste for `.env` / Easypanel (`GROQ_SEARCH_MODEL` is empty because `groq/compound` returns 404 on free keys):
+
+```env
+BEDROCK_ENABLED=false
+# default ladders (leave as is, or set explicitly):
+TEXT_LADDER=groq,gemini-lite,gemma,gemini,bedrock
+VISION_LADDER=groq-vision,gemma,gemini-lite,gemini,bedrock
+VIDEO_LADDER=gemini-lite,gemini,bedrock
+WATCH_LADDER=gemma,groq-vision,gemini-lite,gemini,bedrock
+STT_LADDER=aws,groq,sarvam
+TTS_LADDER=aws,sarvam
+IMAGE_LADDER=bedrock,pollinations
+GROQ_API_KEY=<your free Groq key>
+GEMINI_API_KEY=<your free Google AI Studio key>
+GROQ_SEARCH_MODEL=
+KB_ID=
+```
+
+**Bake iFixit guides into the image (free manual search).** The built-in index reads every `*.md` in `backend/app/knowledge/corpus/` (and `KB_LOCAL_DIR`) at startup:
+
+```bash
+cd backend
+python scripts/ingest_kb.py --playbooks --ifixit --local     # downloads iFixit guides into app/knowledge/corpus/
+git add app/knowledge/corpus && git commit -m "Add repair manual corpus"   # then redeploy
+```
+
+iFixit content is CC BY-NC-SA 3.0 (attribution, non-commercial); the PDF cites each source. See `app/knowledge/corpus/README.md`.
+
+**Free-tier limits and how the bot degrades.** Each provider has per-minute and per-day quotas. When one is exhausted the ladder moves on to the next, and that provider/model rests on a cooldown (a minute or more, longer for daily quota) instead of slowing every message. Pollinations also cools down for 60 s after a 429/5xx/timeout. If every provider is rate-limited the user gets a polite "I'm overloaded, try again in a few minutes" message rather than an error, and a guide without images still ships (numbered panels). Expect the slowest part to be Pollinations (the guide has a ~75 s image budget, 2 images at a time).
+
+**Going paid later:** set `BEDROCK_ENABLED=true`, keep (or reorder) the ladders so `bedrock` comes first where you want it, and optionally set `KB_ID`. Nothing else changes.
 
 ---
 
@@ -16,9 +64,9 @@ If you ask an LLM directly whether a repair is safe, you get confident answers t
 
 | Layer | Who | Job |
 |---|---|---|
-| **Perception** | Amazon Bedrock (Nova Pro for photos, Nova Lite for text) | Identify the object, read labels, find symptoms and hazards, estimate the repair's **risk attributes** |
+| **Perception** | Groq / Gemini free tiers, or Amazon Bedrock when enabled (Nova Pro for photos, Nova Lite for text) | Identify the object, read labels, find symptoms and hazards, estimate the repair's **risk attributes** |
 | **Decision** | `agent/triage.py`, deterministic code | Turn those attributes into a verdict with safety rules that can't be argued with |
-| **Illustration** | Nova Canvas + `guide/` | Render the verdict and steps into an illustrated PDF |
+| **Illustration** | Pollinations (free) or Nova Canvas when Bedrock is enabled, + `guide/` | Render the verdict and steps into an illustrated PDF |
 
 The decision works for **any object** because it scores generic dimensions, never specific products:
 
@@ -32,20 +80,20 @@ Output: 🟢 DIY · 🟡 DIY-carefully · 🔵 Warranty · 🔴 Expert · ⛔ St
 
 ---
 
-## Grounded in real repair manuals (Bedrock Knowledge Bases)
+## Grounded in real repair manuals (built-in search, or Bedrock Knowledge Bases when enabled)
 
 "What if the AI invents a dangerous step?" The guide's steps are grounded in real manuals:
 
 1. **Triage decides** (deterministic code): DIY or not, and how deep the repair may go.
-2. **Retrieval:** for a DIY verdict the planner queries an **Amazon Bedrock Knowledge Base** (`app/knowledge/rag.py`) holding iFixit guides, our curated playbooks and any manufacturer PDFs you add.
+2. **Retrieval:** for a DIY verdict the planner searches repair manuals (`app/knowledge/rag.py`): by default a **built-in BM25 index** over our curated playbooks plus any Markdown in `app/knowledge/corpus/` (iFixit guides baked in with `--local`); when Bedrock is enabled and `KB_ID` is set, an **Amazon Bedrock Knowledge Base** instead (falling back to the built-in index if it errors).
 3. **Plan constrained by the verdict:** the LLM prefers matching manual steps but may never go deeper than the verdict's access depth (manual steps that open casings or touch mains/batteries become "call an expert if" notes), and never contradicts the curated playbook or safety notes.
 4. **Cited sources:** the PDF ends with a **Sources** section (title, URL, licence) listing only the passages the plan really used.
 
-No KB (`KB_ID` empty), a slow KB (6 s budget) or any error just means the guide is planned without manuals, exactly as before.
+No matching manual, a slow Bedrock KB (6 s budget) or any error just means the guide is planned without those passages, exactly as before.
 
 iFixit guides are **CC BY-NC-SA 3.0**: non-commercial use with attribution. The PDF shows the attribution and licence; keep it that way and don't use this corpus commercially.
 
-### Knowledge Base setup
+### Knowledge Base setup (only when Bedrock is enabled)
 1. Fill the corpus (needs AWS creds and `S3_BUCKET`; from a laptop with admin creds is fine):
    `cd backend && python scripts/ingest_kb.py --playbooks --ifixit` (default list of ~25 household items, `--per-item 8`; or name items: `--ifixit keyboard "mixer grinder"`). Add manufacturer PDFs with `--manuals ./pdfs`. Use `--out DIR --dry-run` to only write the documents locally.
 2. **Bedrock console → Knowledge bases → Create knowledge base with vector store.**
@@ -209,7 +257,7 @@ Sent as video, sticker, document or location instead? The bot answers with a sho
 cd backend
 python -m venv .venv && .venv/Scripts/activate      # source .venv/bin/activate on Linux/macOS
 pip install -r requirements.txt
-cp ../.env.example .env                             # AWS creds/region for Bedrock; GEMINI_API_KEY for the live call
+cp ../.env.example .env                             # free setup: BEDROCK_ENABLED=false + GROQ_API_KEY + GEMINI_API_KEY (see "Running on free plans")
 pytest                                              # no API keys needed
 uvicorn app.main:app --reload
 ```
@@ -228,7 +276,7 @@ WAHA must be able to send media: the bot uses `sendFile` (PDF guide) and `sendVo
 
 ### 2. AWS
 1. **EC2** (ap-south-1, t3.small or bigger) with Easypanel + WAHA; add the API as an App built from `backend/`, with a domain for HTTPS.
-2. **Bedrock → Model access**: enable **Amazon Nova Pro** and **Nova Lite** (the `apac.*` inference profiles used in ap-south-1) and, in **us-east-1**, **Nova Canvas**.
+2. **Bedrock → Model access** (skip on the Free plan, use `BEDROCK_ENABLED=false`): enable **Amazon Nova Pro** and **Nova Lite** (the `apac.*` inference profiles used in ap-south-1) and, in **us-east-1**, **Nova Canvas**.
 3. **S3**: create a bucket (set `S3_BUCKET`). **DynamoDB**: table `jugaad_fixer`, partition key `pk` (String), TTL attribute `ttl` (set `DYNAMODB_TABLE`).
 4. Attach an **IAM role** to the instance with this policy (replace `BUCKET`, `ACCOUNT`, `TABLE_NAME`):
 

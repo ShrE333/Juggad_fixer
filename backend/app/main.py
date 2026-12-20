@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 from app import diagnostics
-from app.ai import llm
+from app.ai import llm, voice
 from app.channels import site, waha
 from app.config import get_settings
 from app.live import session as live
@@ -69,6 +69,7 @@ async def diag(secret: str = "") -> dict:
         "storage": "dynamodb" if s.dynamodb_table else "in-memory",
         "s3_bucket": bool(s.s3_bucket),
         "voice_provider": s.voice_provider,
+        "ladders": {**llm.ladders_state(), **voice.ladders_state()},
     }
     bedrock_info: dict = {
         "region": s.bedrock_region_name, "model": s.bedrock_model, "fast_model": s.bedrock_fast_model,
@@ -115,12 +116,12 @@ async def diag(secret: str = "") -> dict:
 
 @app.get("/api/diag/ai")
 async def diag_ai(secret: str = "") -> dict:
-    """One tiny real call to every configured AI provider/model (20 s timeout each, in parallel).
+    """One tiny real call to every configured ladder entry, labelled by role (text:groq, vision:gemma, stt:groq...).
 
     Shows the real failure reason in one click. Never trips the circuit breakers or cooldowns.
     """
     _admin(secret)
-    results = await llm.selftest()
+    results = [*await llm.selftest(), *await voice.selftest()]
     return {"ok": all(r["ok"] for r in results), "results": results}
 
 

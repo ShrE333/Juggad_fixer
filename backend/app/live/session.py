@@ -212,7 +212,8 @@ class LiveCall:
         s = get_settings()
         self.watcher = CameraWatcher(
             get_frame=lambda: self.latest_frame, nudge=self._nudge,
-            interval_s=s.live_watch_interval_seconds, max_s=s.live_watch_max_seconds, on_state=self._watch_state,
+            interval_s=s.live_watch_interval_seconds, max_s=s.live_watch_max_seconds,
+            max_checks=s.live_watch_max_checks, on_state=self._watch_state,
         ) if s.live_camera_watch else None
 
     async def _watch_state(self, state: str) -> None:

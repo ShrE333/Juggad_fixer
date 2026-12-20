@@ -252,6 +252,7 @@ class Agent:
             device=DeviceInfo(item=rec.item, brand=rec.brand or None, model=rec.model or None, weight_kg=rec.weight_kg),
             symptoms=[f"earlier fault: {rec.fault}", "tried the repair - still not working"],
             fault_description=rec.fault, active=True, last_active_at=now,
+            verdict_at=rec.verdict_at,  # the next verdict must be strictly newer, or _sync_repair skips it
         )
         reply = await self.localize(msg, reopened)
         reopened.add_turn("user", "[follow-up] it's still broken")
@@ -352,7 +353,7 @@ class Agent:
     async def deliver_verdict(self, case: Case) -> list[str]:
         v = run_triage(case)
         case.verdict = v.to_dict()
-        case.verdict_at = time.time()
+        case.verdict_at = max(time.time(), case.verdict_at + 1e-3)  # strictly newer: it marks "a new verdict happened"
         case.stage = Stage.DONE if v.tier == Tier.STOP else Stage.VERDICT
         if v.is_diy and get_settings().guide_enabled:
             case.guide_status, case.guide_key = "", None
@@ -439,7 +440,7 @@ class Agent:
             if not v.is_diy:
                 case.stage = Stage.VERDICT
                 case.verdict = v.to_dict()
-                case.verdict_at = time.time()
+                case.verdict_at = max(time.time(), case.verdict_at + 1e-3)
                 return [await self.localize("✋ *Pause the repair* - I spotted something important.\n\n" + format_verdict(v, case), case)]
         replies = [out.get("reply") or "👍"]
         case.add_turn("agent", replies[0])

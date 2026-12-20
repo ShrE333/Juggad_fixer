@@ -36,6 +36,12 @@ ul { margin: 4px 0 4px 18px; padding: 0; }
 .num { background: #e8590c; color: #fff; font-size: 18pt; font-weight: 700; width: 38px; height: 38px; border-radius: 19px; text-align: center; line-height: 38px; flex: none; }
 .card h3 { margin: 0; font-size: 13pt; }
 .card img { width: 100%; max-height: 80mm; object-fit: cover; border-radius: 8px; margin: 10px 0 2px; }
+.ph { display: flex; align-items: center; justify-content: center; gap: 18px; height: 26mm; margin: 10px 0 8px; border-radius: 8px; background: #fff4e6; border: 1px dashed #ffc078; }
+.ph .big { font-size: 30pt; font-weight: 700; color: #f08c00; }
+.ph .icon { position: relative; width: 38px; height: 38px; }
+.ph .icon i { position: absolute; left: 4px; top: 16px; width: 30px; height: 7px; background: #f08c00; border-radius: 4px; transform: rotate(-45deg); }
+.ph .icon b { position: absolute; left: 0; top: 0; width: 15px; height: 15px; border: 5px solid #f08c00; border-radius: 50%; box-sizing: border-box; }
+.photos.single figure { flex: none; width: 60%; }
 .sim { font-size: 8pt; color: #868e96; margin: 0 0 6px; }
 .caution { background: #fff5f5; border-left: 4px solid #e03131; padding: 5px 10px; border-radius: 4px; margin-top: 8px; font-size: 10pt; }
 .final { break-inside: avoid; }
@@ -52,6 +58,11 @@ def _img(data: bytes | None) -> str:
         return ""
     mime = "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png"
     return f'<img alt="" src="data:{mime};base64,{base64.b64encode(data).decode()}">'
+
+
+def _placeholder(n: int) -> str:
+    """Panel for a step without an AI image: big step number + a simple CSS tool icon."""
+    return f'<div class="ph"><span class="icon"><b></b><i></i></span><span class="big">{n}</span></div>'
 
 
 def _ul(items: list[str]) -> str:
@@ -101,7 +112,7 @@ def build_html(plan: Plan, *, lang: str, item: str, verdict: dict | None, photo:
     photos = ""
     pairs = [(d, c) for d, c in ((photo[0] if photo else None, L["your_photo"]), (cover, L["simulated"])) if d]
     if pairs:
-        photos = '<div class="photos">' + "".join(
+        photos = '<div class="photos' + (" single" if len(pairs) == 1 else "") + '">' + "".join(
             f"<figure>{_img(d)}<figcaption>{e(c)}</figcaption></figure>" for d, c in pairs) + "</div>"
     link = v.get("part_search_url")
     part_link = f'<p><a href="{e(link, quote=True)}">{e(link)}</a></p>' if link else ""
@@ -111,7 +122,7 @@ def build_html(plan: Plan, *, lang: str, item: str, verdict: dict | None, photo:
         img = step_images[i] if i < len(step_images) else None
         cards.append(
             f'<div class="card"><div class="head"><div class="num">{i + 1}</div><h3>{e(s.title)}</h3></div>'
-            + (f'{_img(img)}<p class="sim">{e(L["simulated"])}</p>' if img else "")
+            + (f'{_img(img)}<p class="sim">{e(L["simulated"])}</p>' if img else _placeholder(i + 1))
             + f"<p>{e(s.instruction)}</p>"
             + (f'<div class="caution">{e(s.caution)}</div>' if s.caution else "") + "</div>")
     final = ""

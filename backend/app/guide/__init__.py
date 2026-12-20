@@ -1,6 +1,6 @@
-"""Illustrated step-by-step PDF repair guide (LLM plan + Nova Canvas images + WeasyPrint).
+"""Illustrated step-by-step PDF repair guide (LLM plan + Nova Canvas/Pollinations images + WeasyPrint).
 
-Flow (~90 s budget): plan (1 LLM call) -> images (<=75 s, 3 at a time, each optional) -> HTML -> PDF.
+Flow (~90 s budget): plan (1 LLM call) -> images (<=75 s, 2 at a time, each optional) -> HTML -> PDF.
 Every stage degrades instead of failing: no LLM -> curated steps, no image -> text-only card,
 no WeasyPrint -> Guide.pdf is None (caller falls back to chat steps).
 """

@@ -4,7 +4,7 @@ Gemini Live is turn-based - it only answers after the user stops talking. So aft
 "bring it closer", the agent could see the board but had no trigger to speak until
 the user said something. The watcher closes that gap:
 
-  agent finishes a turn  ->  every ~1.2 s a fast vision model compares the frame from
+  agent finishes a turn  ->  every ~2 s a cheap vision model compares the frame from
   when the agent spoke with the current frame and answers two questions:
      1. was that an instruction to do something on camera?   (no -> stop watching)
      2. has the user now done it?                            (yes -> nudge the agent)
@@ -14,7 +14,8 @@ The watcher stands down the moment the user talks or the agent starts speaking, 
 it never talks over anyone, and it fires at most once per agent turn.
 
 A failed check (rate limit, timeout) never ends the watch: it backs off and retries until the deadline,
-and the vision check falls back from Gemini to Bedrock so a rate-limited Gemini key doesn't silence it.
+and the vision check walks settings.watch_ladder (llm.watch_json), so one rate-limited provider doesn't
+silence it. Each watch makes at most `live_watch_max_checks` checks (every check costs a free-tier request).
 `on_state` tells the browser what the watcher is doing: "watching" -> "done" (nudged) or "idle" (any other end).
 """
 
@@ -25,8 +26,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from app import diagnostics
-from app.ai import bedrock, gemini, llm
-from app.config import get_settings
+from app.ai import llm
 
 log = logging.getLogger(__name__)
 
@@ -43,28 +43,17 @@ Answer:
 Return JSON: {"waiting_for_camera": bool, "done": bool, "seen": string}"""
 
 
-VISION_TIMEOUT_S = 20.0
+VISION_TIMEOUT_S = 30.0
 MAX_BACKOFF_S = 5.0
 
 
 async def vision_check(utterance: str, before: bytes | None, now: bytes) -> dict:
-    """Gemini first; Bedrock's fast model when Gemini is unconfigured, cooling down or just failed."""
+    """One vision check through settings.watch_ladder (default: gemma, groq-vision, gemini-lite, gemini, bedrock).
+    llm.py skips unconfigured / cooling providers and keeps their cooldowns."""
     images = ([(before, "image/jpeg")] if before else []) + [(now, "image/jpeg")]
     prompt = (f'The assistant said: "{utterance}"\n'
               + ("Frame A is first, frame B second." if before else "Only frame B (now) is available."))
-    err: Exception | None = None
-    if get_settings().gemini_api_key and llm.cooling("gemini") <= 0:
-        try:
-            return await asyncio.wait_for(
-                gemini.generate_json(WATCH_SYSTEM, prompt, images, temperature=0.0), VISION_TIMEOUT_S)
-        except Exception as e:
-            err = e
-            llm.note_failure("gemini", e)
-            log.debug("watcher: gemini check failed (%s), trying bedrock", e)
-    if bedrock.available(get_settings().bedrock_fast_model):
-        return await asyncio.wait_for(
-            bedrock.converse_json(WATCH_SYSTEM, prompt, images, temperature=0.0, fast=True), VISION_TIMEOUT_S)
-    raise err or RuntimeError("no vision provider available for the camera watcher")
+    return await asyncio.wait_for(llm.watch_json(WATCH_SYSTEM, prompt, images), VISION_TIMEOUT_S)
 
 
 class CameraWatcher:
@@ -73,14 +62,15 @@ class CameraWatcher:
         get_frame: Callable[[], bytes | None],
         nudge: Callable[[str], Awaitable[None]],
         check: Callable[[str, bytes | None, bytes], Awaitable[dict]] = vision_check,
-        interval_s: float = 1.2,
+        interval_s: float = 2.0,
         max_s: float = 20.0,
+        max_checks: int = 8,
         on_state: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self.get_frame, self.nudge, self.check = get_frame, nudge, check
         self.on_state = on_state
         self._gen = 0       # bumped per watch, so a cancelled old watch doesn't send "idle" over a new "watching"
-        self.interval_s, self.max_s = interval_s, max_s
+        self.interval_s, self.max_s, self.max_checks = interval_s, max_s, max_checks
         self._task: asyncio.Task | None = None
 
     # ----------------------------------------------------------- events from the call
@@ -113,14 +103,15 @@ class CameraWatcher:
     async def _watch(self, utterance: str, before: bytes | None, gen: int = 0) -> None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.max_s
-        delay, errors, state, why = self.interval_s, 0, "idle", "timeout"
+        delay, errors, checks, state, why = self.interval_s, 0, 0, "idle", "timeout"
         log.info('camera watcher: start "%s"', utterance[:60])
         await self._emit("watching")
         try:
             await asyncio.sleep(self.interval_s)          # give the user a moment to move
-            while loop.time() < deadline:
+            while loop.time() < deadline and checks < self.max_checks:
                 now = self.get_frame()
                 if now is not None:
+                    checks += 1                           # failed checks count too: they cost a request as well
                     try:
                         res = await self.check(utterance, before, now)
                     except asyncio.CancelledError:
@@ -148,7 +139,9 @@ class CameraWatcher:
                         state, why = "done", "done"
                         return
                 await asyncio.sleep(delay)
-            why = f"timeout ({errors} check errors)" if errors else "timeout"
+            why = "timeout" if loop.time() >= deadline else f"gave up after {checks} checks"
+            if errors:
+                why += f" ({errors} check errors)"
         except asyncio.CancelledError:
             why = "user spoke or agent resumed"
             if gen != self._gen:

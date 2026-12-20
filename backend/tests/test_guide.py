@@ -8,7 +8,7 @@ from PIL import Image
 
 import app.guide as guide_mod
 from app.agent.case import Case
-from app.ai import bedrock, llm
+from app.ai import images, llm
 from app.config import get_settings
 from app.guide import build_guide
 from app.guide.pdf import build_html
@@ -48,7 +48,7 @@ def fake(monkeypatch):
     async def gi(prompt, reference=None, seed=7):
         return _png()
     monkeypatch.setattr(llm, "generate_json", gj)
-    monkeypatch.setattr(bedrock, "generate_image", gi)
+    monkeypatch.setattr(images, "generate", gi)
 
 
 def test_clean_plan_handles_bad_types_and_limits():
@@ -94,7 +94,7 @@ def test_image_failures_and_timeouts_do_not_break(monkeypatch, fake):
         if calls["n"] % 3 == 1:
             await asyncio.sleep(60)
         return _png()
-    monkeypatch.setattr(bedrock, "generate_image", flaky)
+    monkeypatch.setattr(images, "generate", flaky)
     real = guide_mod.illustrate
     async def fast(plan, item, fault, photo, budget=75.0):
         return await real(plan, item, fault, photo, 0.3)
@@ -132,7 +132,7 @@ def test_images_disabled(monkeypatch, fake):
     monkeypatch.setattr(get_settings(), "guide_images", False)
     async def never(*a, **k):
         raise AssertionError("no images expected")
-    monkeypatch.setattr(bedrock, "generate_image", never)
+    monkeypatch.setattr(images, "generate", never)
     monkeypatch.setattr(guide_mod, "render_pdf", lambda html: _none())
     assert asyncio.run(build_guide(_case(), None)).steps
 
@@ -197,3 +197,41 @@ def test_sources_section_rendered_and_escaped():
     plain = build_html(clean_plan(_raw(), "kb", 7), lang="en-IN", item="kb", verdict=None, photo=None, cover=None,
                        step_images=[])
     assert "Sources" not in plain
+
+
+def test_illustrate_uses_images_generate(monkeypatch):
+    from app.guide.illustrate import illustrate
+    seen = []
+    async def gen(prompt, reference=None, seed=7):
+        seen.append((prompt, reference, seed))
+        return _png()
+    monkeypatch.setattr(images, "generate", gen)
+    monkeypatch.setattr(images, "budget", lambda: None)
+    plan = clean_plan(_raw(2), "kb", 7)
+    cover, steps = asyncio.run(illustrate(plan, "keyboard", "stuck key", (b"photo", "image/png")))
+    assert cover and len(steps) == 2 and all(steps) and len(seen) == 3
+    assert all(r == (b"photo", "image/png") and s == 7 for _, r, s in seen)
+
+
+def test_illustrate_free_tier_makes_only_the_cover(monkeypatch):
+    from app.guide.illustrate import illustrate
+    seen = []
+    async def gen(prompt, reference=None, seed=7):
+        seen.append(prompt)
+        return _png()
+    monkeypatch.setattr(images, "generate", gen)
+    monkeypatch.setattr(images, "budget", lambda: 1)
+    cover, steps = asyncio.run(illustrate(clean_plan(_raw(3), "kb", 7), "keyboard", "stuck key", None))
+    assert cover and steps == [None, None, None] and len(seen) == 1 and "showing this problem" in seen[0]
+
+
+def test_no_image_pdf_has_placeholders_and_no_empty_simulated_box():
+    p = clean_plan(_raw(2), "kb", 7)
+    html = build_html(p, lang="en-IN", item="keyboard", verdict=_case().verdict,
+                      photo=(_png(), "image/png"), cover=None, step_images=[None, None])
+    assert html.count('class="ph"') == 2 and 'class="photos single"' in html
+    assert html.count("<figure>") == 1 and "AI-generated simulation</figcaption>" not in html
+    assert 'class="sim"' not in html
+    with_img = build_html(p, lang="en-IN", item="keyboard", verdict=_case().verdict,
+                          photo=(_png(), "image/png"), cover=_png(), step_images=[_png(), None])
+    assert with_img.count('class="ph"') == 1 and with_img.count("<figure>") == 2

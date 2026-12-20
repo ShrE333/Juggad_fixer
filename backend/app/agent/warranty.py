@@ -6,6 +6,7 @@ import logging
 
 from app.agent.case import Case
 from app.ai import gemini, groq
+from app.config import get_settings
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +24,11 @@ async def lookup(case: Case) -> str | None:
         "compressor/panel warranty), how to check warranty status (official page), the official customer care "
         "number, and how to book an authorised service visit. Only state facts you found; say 'not found' otherwise."
     )
-    for name, fn in (("gemini", gemini.grounded_answer), ("groq", groq.web_answer)):
+    s = get_settings()
+    lookups = [("gemini", gemini.grounded_answer)] if s.gemini_api_key else []
+    if s.groq_api_key and s.groq_search_model and not groq.model_disabled(s.groq_search_model):
+        lookups.append(("groq", groq.web_answer))
+    for name, fn in lookups:
         try:
             text = (await fn(prompt)).strip()
             if text:
