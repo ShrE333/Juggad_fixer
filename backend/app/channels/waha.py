@@ -19,6 +19,8 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 
+from app import diagnostics
+from app.ai import llm
 from app.ai import media as media_tools
 from app.ai import voice
 from app.config import get_settings
@@ -39,6 +41,7 @@ HINT_VIDEO_FAIL = "🎥 I couldn't open that video. Please send a shorter clip (
 MAX_VIDEO_DOWNLOAD = 64 * 1024 * 1024
 HINT_AUDIO_FAIL = "🎧 Sorry, I couldn't hear that clearly. Please type it, or try the voice note again."
 SORRY = "😅 Sorry, something went wrong on my side. Please send that again."
+OVERLOADED = "⏳ I'm a bit overloaded right now — please send that again in a minute."
 
 
 # ---------------------------------------------------------------- keys
@@ -384,10 +387,11 @@ async def _handle_message(session: str, payload: dict) -> None:
                 task = asyncio.create_task(_send_voice(session, chat_id, reply, case.language))
                 _voice_tasks.add(task)
                 task.add_done_callback(_voice_tasks.discard)
-    except Exception:
+    except Exception as e:
         log.exception("failed handling a WhatsApp message in session %s", session)
+        diagnostics.record("waha:handle_message", e)
         try:
-            await _say(session, chat_id, SORRY)
+            await _say(session, chat_id, OVERLOADED if isinstance(e, llm.AllProvidersFailed) else SORRY)
         except Exception:
             pass
     finally:

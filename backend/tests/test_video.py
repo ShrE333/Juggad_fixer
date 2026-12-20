@@ -24,10 +24,10 @@ def _settings(monkeypatch):
     for k, v in dict(llm_primary="bedrock", groq_api_key="g", gemini_api_key="k",
                      bedrock_video_model="", bedrock_model="m-main").items():
         monkeypatch.setattr(s, k, v, raising=False)
-    bedrock._breaker_until = 0.0
+    bedrock.reset_breakers()
     w._seen_ids.clear()
     yield
-    bedrock._breaker_until = 0.0
+    bedrock.reset_breakers()
 
 
 # ------------------------------------------------------------------ WhatsApp
@@ -165,7 +165,7 @@ def test_default_order_and_unconfigured_skipped(monkeypatch):
     assert [c[0] for c in calls] == ["bedrock", "groq", "gemini"]
     calls = _providers(monkeypatch)
     monkeypatch.setattr(get_settings(), "gemini_api_key", "")
-    monkeypatch.setattr(bedrock, "available", lambda: False)
+    bedrock._breakers["*"] = (__import__("time").monotonic() + 600, "test")
     assert run(llm.generate_json("s", "p")) == {"by": "groq"}
     assert [c[0] for c in calls] == ["groq"]
 

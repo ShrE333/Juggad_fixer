@@ -29,12 +29,12 @@ def client_error(code, msg="x"):
 
 @pytest.fixture(autouse=True)
 def reset(monkeypatch):
-    bedrock._breaker_until = 0.0
+    bedrock.reset_breakers()
     s = get_settings()
     for k, v in dict(groq_api_key="", gemini_api_key="", sarvam_api_key="", s3_bucket="", voice_provider="aws").items():
         monkeypatch.setattr(s, k, v, raising=False)
     yield
-    bedrock._breaker_until = 0.0
+    bedrock.reset_breakers()
 
 
 class FakeRuntime:
@@ -103,11 +103,12 @@ def test_breaker_opens_on_credentials_error(monkeypatch):
     assert len(fake.converse_calls) == 1  # second call never reached boto
 
 
-def test_throttling_does_not_open_breaker(monkeypatch):
+def test_throttling_opens_only_a_short_breaker(monkeypatch):
     patch_client(monkeypatch, FakeRuntime(error=client_error("ThrottlingException")))
     with pytest.raises(ClientError):
         run(bedrock.converse_text("s", "p"))
-    assert bedrock.available()
+    assert not bedrock.available(get_settings().bedrock_fast_model)
+    assert bedrock._breakers[get_settings().bedrock_fast_model][0] - __import__("time").monotonic() <= 30
 
 
 def test_normalize_reference_sizes():
@@ -192,7 +193,7 @@ def test_llm_skips_bedrock_when_breaker_open(monkeypatch):
         return {"via": "groq"}
     stub(monkeypatch, "converse_json", bedrock, bd)
     stub(monkeypatch, "generate_json", llm.groq, groq_ok)
-    monkeypatch.setattr(bedrock, "available", lambda: False)
+    bedrock._breakers["*"] = (__import__("time").monotonic() + 600, "test")
     assert run(llm.generate_json("s", "p")) == {"via": "groq"}
     assert not called
 
@@ -201,8 +202,9 @@ def test_llm_reraises_last_error_when_all_fail(monkeypatch):
     async def boom(*a, **k):
         raise RuntimeError("bedrock down")
     stub(monkeypatch, "converse_json", bedrock, boom)
-    with pytest.raises(RuntimeError, match="bedrock down"):
+    with pytest.raises(llm.AllProvidersFailed) as ei:
         run(llm.generate_json("s", "p"))
+    assert "bedrock down" in str(ei.value.__cause__)
 
 
 # ---- voice ----------------------------------------------------------------------------------

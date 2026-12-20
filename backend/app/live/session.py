@@ -11,6 +11,7 @@ Browser protocol
   server -> client : binary = PCM16 mono 24 kHz agent speech
                      text   = {"type":"transcript","role":"user"|"agent","text":...}
                               {"type":"interrupted"} | {"type":"verdict",...} | {"type":"status",...}
+                              {"type":"watch","state":"watching"|"done"|"idle"}  (camera watcher activity)
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, RedirectResponse
 from google.genai import types
 
+from app import diagnostics
 from app.agent import prompts, triage
 from app.agent.brain import triage_input
 from app.agent.case import Case, Stage
@@ -141,6 +143,7 @@ async def live_ws(ws: WebSocket, token: str) -> None:
         pass
     except Exception as e:
         log.exception("live call failed for %s", chat_id)
+        diagnostics.record("live:call", e)
         # Tell the page WHY instead of silently dropping the socket.
         try:
             await ws.send_json({"type": "status", "state": "error", "message": _friendly_error(e)})
@@ -209,8 +212,14 @@ class LiveCall:
         s = get_settings()
         self.watcher = CameraWatcher(
             get_frame=lambda: self.latest_frame, nudge=self._nudge,
-            interval_s=s.live_watch_interval_seconds, max_s=s.live_watch_max_seconds,
+            interval_s=s.live_watch_interval_seconds, max_s=s.live_watch_max_seconds, on_state=self._watch_state,
         ) if s.live_camera_watch else None
+
+    async def _watch_state(self, state: str) -> None:
+        try:
+            await self.ws.send_json({"type": "watch", "state": state})
+        except Exception:
+            pass    # the page may already be gone
 
     async def _nudge(self, seen: str) -> None:
         if self.session is not None:

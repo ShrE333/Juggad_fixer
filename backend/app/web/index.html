@@ -3,112 +3,292 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15233B">
 <title>Jugaad Fixer</title>
-<meta name="description" content="Fix anything broken. WhatsApp a photo or a voice note and get a clear verdict plus an illustrated step-by-step guide.">
+<meta name="description" content="Send a photo of anything broken on WhatsApp. Know if it's safe to fix, and how, with a clear verdict and an illustrated step-by-step guide.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700&family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #f6f7f4; --surface: #ffffff; --text: #14201a; --muted: #5d6b63; --line: #e2e7e2;
-    --accent: #128c4a; --accent-ink: #ffffff; --accent-soft: #e3f5ea; --danger: #c62828;
-    --t-diy: #128c4a; --t-careful: #b7791f; --t-warranty: #2563eb; --t-expert: #c2410c; --t-stop: #b91c1c;
+    --ink: #15233B; --paper: #FBF7EF; --sand: #F3EBDC; --gold: #F2A007; --rust: #A34F00;
+    --bg: var(--paper); --bg2: var(--sand); --surface: #ffffff; --head: #15233B; --text: #3D4A5C;
+    --line: #E4D9C3; --accent-text: #A34F00; --shadow: 0 10px 30px rgba(21,35,59,.10);
+    --danger: #B3261E;
+    --t-diy: #23703A; --t-careful: #F2A007; --t-warranty: #1F5FA8; --t-expert: #B3261E; --t-stop: #15233B;
+    --f-head: "Bricolage Grotesque", "DM Sans", system-ui, sans-serif;
+    --f-body: "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --f-hi: "Baloo 2", "Noto Sans Devanagari", system-ui, sans-serif;
+    --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
+    --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg: #0d1210; --surface: #151c18; --text: #edf2ee; --muted: #9aa8a0; --line: #26302a;
-      --accent: #25d366; --accent-ink: #062612; --accent-soft: #143322; --danger: #f87171;
-      --t-diy: #25d366; --t-careful: #f5c04a; --t-warranty: #6ea8ff; --t-expert: #fb923c; --t-stop: #f87171;
+      --bg: #15233B; --bg2: #1B2D4A; --surface: #1F3252; --head: #FBF7EF; --text: #C9D3E0;
+      --line: #324767; --accent-text: #F2A007; --shadow: 0 10px 30px rgba(0,0,0,.35);
+      --danger: #FF8A80; --t-stop: #0A1426;
     }
   }
   :root[data-theme="dark"] {
-    --bg: #0d1210; --surface: #151c18; --text: #edf2ee; --muted: #9aa8a0; --line: #26302a;
-    --accent: #25d366; --accent-ink: #062612; --accent-soft: #143322; --danger: #f87171;
-    --t-diy: #25d366; --t-careful: #f5c04a; --t-warranty: #6ea8ff; --t-expert: #fb923c; --t-stop: #f87171;
+    --bg: #15233B; --bg2: #1B2D4A; --surface: #1F3252; --head: #FBF7EF; --text: #C9D3E0;
+    --line: #324767; --accent-text: #F2A007; --shadow: 0 10px 30px rgba(0,0,0,.35);
+    --danger: #FF8A80; --t-stop: #0A1426;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
   html, body { overflow-x: hidden; }
-  body { background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 16px; }
-  header { display: flex; align-items: center; gap: 10px; padding: 18px 0; font-weight: 700; font-size: 18px; }
-  header .tag { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--muted); }
-  .hero { display: grid; grid-template-columns: 1.1fr 1fr; gap: 40px; align-items: center; padding: 32px 0 48px; }
-  h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.1; letter-spacing: -0.02em; margin-bottom: 16px; }
-  h1 em { font-style: normal; color: var(--accent); }
-  .lede { font-size: 18px; color: var(--muted); max-width: 520px; margin-bottom: 24px; }
-  .ctas { display: flex; flex-wrap: wrap; gap: 12px; }
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; cursor: pointer;
-    border-radius: 999px; padding: 14px 24px; font-family: inherit; font-size: 16px; font-weight: 600; line-height: 1; text-decoration: none; }
-  .btn.primary { background: var(--accent); color: var(--accent-ink); }
-  .btn.ghost { background: transparent; color: var(--text); border: 1.5px solid var(--line); }
-  .btn.disabled { opacity: .55; pointer-events: none; }
-  .note { margin-top: 14px; font-size: 14px; color: var(--muted); min-height: 1.4em; }
-  .note.warn { color: var(--danger); }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 24px; text-align: center; }
-  .card h2 { font-size: 20px; margin-bottom: 6px; }
-  .card .hint { color: var(--muted); font-size: 14px; margin-bottom: 16px; }
-  #qr { display: grid; place-items: center; background: #fff; border-radius: 14px; padding: 14px;
-    width: 100%; max-width: 240px; aspect-ratio: 1; margin: 0 auto; border: 1px solid var(--line); }
-  #qr img, #qr canvas { max-width: 100%; height: auto; }
-  .number { margin-top: 12px; font-weight: 600; letter-spacing: .02em; }
-  h2.sec { font-size: 22px; margin-bottom: 16px; }
-  .steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; padding-bottom: 40px; }
-  .step { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
-  .step .n { width: 30px; height: 30px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
-    display: grid; place-items: center; font-weight: 700; margin-bottom: 8px; }
-  .step h3 { font-size: 16px; margin-bottom: 4px; }
-  .step p { color: var(--muted); font-size: 14px; }
-  .aws { border-top: 1px solid var(--line); padding: 22px 0 8px; }
-  .aws p { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  .chip { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 600; }
-  .privacy { color: var(--muted); font-size: 13px; padding: 16px 0 40px; }
-  .impact { padding: 0 0 40px; }
-  .impact-card { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 22px; }
-  .impact-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 16px; }
-  .impact-head h2 { font-size: 22px; }
-  .impact-head .live { font-size: 13px; color: var(--muted); }
-  .impact-head .live::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; }
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; list-style: none; }
-  .stat .val { display: block; font-size: clamp(28px, 5vw, 40px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; color: var(--accent); font-variant-numeric: tabular-nums; }
-  .stat .lbl { display: block; margin-top: 4px; font-size: 14px; color: var(--muted); }
-  .stops { margin-top: 18px; font-size: 14px; color: var(--muted); }
-  .stops strong { color: var(--text); }
-  .tierbar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--line); margin-top: 14px; }
-  .tierbar span { display: block; height: 100%; min-width: 2px; }
-  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; list-style: none; margin-top: 10px; font-size: 13px; color: var(--muted); }
-  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-  .legend b { color: var(--text); font-weight: 600; }
-  .first { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-  .first p { color: var(--muted); }
-  .first a { color: var(--accent); font-weight: 700; text-decoration: none; }
-  .first a:hover, .first a:focus-visible { text-decoration: underline; }
+  body { background: var(--bg); color: var(--text); font: 400 16px/1.6 var(--f-body); }
+  h1, h2, h3 { font-family: var(--f-head); color: var(--head); line-height: 1.12; letter-spacing: -.01em; }
+  a { color: inherit; }
+  :focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; border-radius: 6px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 max(18px, var(--safe-l)) 0 max(18px, var(--safe-r)); }
   .hidden { display: none !important; }
-  @media (max-width: 820px) {
-    .hero { grid-template-columns: 1fr; gap: 28px; padding-top: 12px; }
-    .steps { grid-template-columns: 1fr 1fr; }
-    .stats { grid-template-columns: 1fr 1fr; }
-    .btn { flex: 1 1 100%; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  svg.i { width: 1em; height: 1em; flex: none; }
+
+  /* top bar */
+  .bar { display: flex; align-items: center; gap: 10px; padding: calc(var(--safe-t) + 14px) 0 10px; }
+  .logo { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-family: var(--f-head); font-weight: 800; font-size: 19px; color: var(--head); }
+  .logo .mark { width: 38px; height: 38px; border-radius: 12px; background: var(--ink); color: var(--gold); display: grid; place-items: center; }
+  .logo .mark svg { width: 24px; height: 24px; }
+  .bar .tag { margin-left: auto; font-size: 14px; }
+  .bar .cta-sm { margin-left: auto; }
+  @media (min-width: 700px) { .bar .cta-sm { margin-left: 16px; } }
+  @media (max-width: 699px) { .bar .tag { display: none; } }
+
+  /* buttons */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; border: 2px solid transparent; cursor: pointer;
+    border-radius: 999px; padding: 12px 26px; font: 700 17px/1.1 var(--f-body); text-decoration: none; transition: transform .15s, box-shadow .15s; }
+  .btn svg { width: 22px; height: 22px; }
+  .btn.primary { background: var(--gold); color: var(--ink); box-shadow: 0 6px 0 #B97800, 0 10px 22px rgba(242,160,7,.35); }
+  .btn.primary:hover { transform: translateY(-1px); }
+  .btn.primary:active { transform: translateY(4px); box-shadow: 0 2px 0 #B97800; }
+  .btn.ghost { background: transparent; color: var(--head); border-color: var(--head); }
+  .btn.ghost:hover { background: var(--bg2); }
+  .btn.sm { min-height: 44px; padding: 8px 18px; font-size: 15px; box-shadow: none !important; }
+  .btn.disabled { opacity: .55; pointer-events: none; }
+
+  /* hero */
+  .hero { display: grid; gap: 36px; padding: 18px 0 48px; align-items: center; }
+  .wm { display: inline-flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .wm .hi { font-family: var(--f-hi); font-weight: 700; font-size: clamp(44px, 12vw, 72px); line-height: 1.2; color: var(--accent-text); }
+  .wm .spark { width: clamp(28px, 7vw, 40px); color: var(--gold); }
+  h1 { font-size: clamp(34px, 8vw, 58px); font-weight: 800; margin-bottom: 14px; }
+  .promise { font-size: clamp(18px, 3.2vw, 22px); color: var(--text); max-width: 34ch; margin-bottom: 26px; }
+  .promise strong { color: var(--head); }
+  .cta-row { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; }
+  .ctas { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 360px; }
+  .note { font-size: 14px; min-height: 1.4em; margin-top: 14px; }
+  .note.warn { color: var(--danger); font-weight: 500; }
+  .qrbox { display: none; background: var(--surface); border: 2px dashed var(--line); border-radius: 20px; padding: 14px; text-align: center; width: 190px; }
+  .qrbox #qr { background: #fff; border-radius: 10px; padding: 8px; display: grid; place-items: center; width: 100%; aspect-ratio: 1; }
+  .qrbox #qr img, .qrbox #qr canvas { max-width: 100%; height: auto; }
+  .qrbox b { display: block; font-family: var(--f-head); color: var(--head); margin-top: 8px; font-size: 15px; }
+  .qrbox span { font-size: 13px; }
+  @media (min-width: 900px) { .qrbox:not(.hidden) { display: block; } }
+
+  /* phone chat demo */
+  .phone-wrap { display: grid; place-items: center; position: relative; }
+  .phone-wrap::before { content: ""; position: absolute; width: 80%; aspect-ratio: 1; border-radius: 50%; background: var(--gold); opacity: .16; filter: blur(10px); }
+  .phone { position: relative; width: min(100%, 320px); border-radius: 40px; background: var(--ink); padding: 10px; box-shadow: var(--shadow), 0 0 0 2px rgba(21,35,59,.15); }
+  .phone::before { content: ""; position: absolute; top: 18px; left: 50%; width: 76px; height: 18px; margin-left: -38px; background: var(--ink); border-radius: 12px; z-index: 3; }
+  .screen { border-radius: 31px; overflow: hidden; background: #EFE6D2; display: flex; flex-direction: column; height: 520px; }
+  .chat-head { background: var(--ink); color: #FBF7EF; padding: 30px 14px 10px; display: flex; align-items: center; gap: 10px; }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--gold); color: var(--ink); display: grid; place-items: center; }
+  .avatar svg { width: 20px; height: 20px; }
+  .chat-head b { display: block; font: 700 15px/1.2 var(--f-head); }
+  .chat-head small { font-size: 12px; color: #C9D3E0; }
+  .chat { flex: 1; padding: 14px 12px; display: flex; flex-direction: column; gap: 9px; overflow: hidden;
+    background: #EFE6D2 radial-gradient(circle at 20% 20%, rgba(242,160,7,.10) 0 2px, transparent 3px) 0 0 / 26px 26px; color: #15233B; }
+  .msg { max-width: 84%; padding: 8px 11px; border-radius: 14px; font-size: 14px; line-height: 1.4; box-shadow: 0 1px 1px rgba(21,35,59,.12); color: #15233B; }
+  .msg.me { align-self: flex-end; background: #FBE3A6; border-bottom-right-radius: 4px; }
+  .msg.bot { align-self: flex-start; background: #fff; border-bottom-left-radius: 4px; }
+  .photo { width: 150px; height: 96px; border-radius: 9px; background: linear-gradient(135deg, #b8c4d4, #8ea0b8); display: grid; place-items: center; margin-bottom: 6px; color: #15233B; }
+  .photo svg { width: 64px; height: 64px; }
+  .vchip { display: inline-flex; align-items: center; gap: 6px; background: #23703A; color: #fff; font-weight: 700; padding: 6px 11px; border-radius: 999px; font-size: 13.5px; margin-bottom: 6px; }
+  .vmeta { font-size: 12.5px; color: #3D4A5C; }
+  .pdf { display: flex; align-items: center; gap: 10px; }
+  .pdf .ic { width: 38px; height: 44px; border-radius: 6px; background: #B3261E; color: #fff; font: 700 11px/1 var(--f-body); display: grid; place-items: center; }
+  .pdf b { display: block; font-size: 13.5px; }
+  .pdf small { color: #3D4A5C; font-size: 12px; }
+  .typing { display: inline-flex; gap: 4px; padding: 11px 13px; }
+  .typing i { width: 7px; height: 7px; border-radius: 50%; background: #8392a6; animation: blink 1.2s infinite; }
+  .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
+  .js .chat [data-m] { opacity: 0; transform: translateY(10px) scale(.97); height: 0; padding-top: 0; padding-bottom: 0; margin: 0; overflow: hidden; transition: opacity .35s, transform .35s; }
+  .js .chat [data-m].on { opacity: 1; transform: none; height: auto; padding: 8px 11px; }
+  .js .chat .typing[data-m].on { padding: 11px 13px; }
+  .js .chat [data-m].off { display: none; }
+  @media (max-width: 899px) { .phone { width: min(100%, 320px); } .screen { height: 480px; } }
+
+  @media (min-width: 900px) {
+    .hero { grid-template-columns: 1.15fr .85fr; gap: 56px; padding: 30px 0 72px; }
   }
-  @media (max-width: 480px) { header .tag { display: none; } .steps { grid-template-columns: 1fr; } }
+
+  /* sections */
+  section { scroll-margin-top: 16px; }
+  .block { padding: 56px 0; }
+  .block.alt { background: var(--bg2); }
+  .eyebrow { display: inline-flex; align-items: center; gap: 8px; font: 700 13px/1 var(--f-body); letter-spacing: .1em; text-transform: uppercase; color: var(--accent-text); margin-bottom: 10px; }
+  .eyebrow::before { content: ""; width: 22px; height: 3px; border-radius: 2px; background: var(--gold); }
+  h2.sec { font-size: clamp(28px, 5.5vw, 40px); font-weight: 800; margin-bottom: 10px; }
+  .sub { max-width: 56ch; margin-bottom: 28px; }
+
+  .steps { list-style: none; display: grid; gap: 14px; counter-reset: s; grid-template-columns: 1fr; }
+  .step { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 18px 18px 18px 18px; display: grid; grid-template-columns: 52px 1fr; gap: 4px 14px; align-items: start; }
+  .step .ico { width: 52px; height: 52px; border-radius: 16px; background: var(--ink); color: var(--gold); display: grid; place-items: center; grid-row: span 2; }
+  .step .ico svg { width: 28px; height: 28px; }
+  .step .n { font: 700 12px/1 var(--f-body); letter-spacing: .08em; color: var(--accent-text); text-transform: uppercase; }
+  .step h3 { font-size: 20px; font-weight: 800; }
+  .step p { font-size: 15px; grid-column: 2; }
+  @media (min-width: 640px) { .steps { grid-template-columns: 1fr 1fr; } }
+  @media (min-width: 1000px) {
+    .steps { grid-template-columns: repeat(5, 1fr); gap: 12px; }
+    .step { grid-template-columns: 1fr; padding: 18px 16px; }
+    .step .ico { grid-row: auto; margin-bottom: 8px; }
+    .step p { grid-column: auto; }
+    .step:not(:last-child)::after { content: ""; position: absolute; top: 44px; right: -13px; width: 14px; height: 3px; background: var(--gold); border-radius: 2px; z-index: 1; }
+  }
+
+  .safe { display: grid; gap: 28px; align-items: start; }
+  .verdicts { list-style: none; display: grid; gap: 10px; }
+  .verdicts li { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; }
+  .vc { display: inline-flex; align-items: center; justify-content: center; min-width: 138px; padding: 8px 12px; border-radius: 999px; font-weight: 700; font-size: 14px; line-height: 1.15; text-align: center; color: #fff; }
+  .vc.diy { background: #23703A; } .vc.careful { background: #F2A007; color: #15233B; } .vc.warranty { background: #1F5FA8; }
+  .vc.expert { background: #B3261E; } .vc.stop { background: #15233B; color: #F2A007; box-shadow: inset 0 0 0 2px #F2A007; }
+  .verdicts p { font-size: 15px; }
+  @media (max-width: 480px) { .verdicts li { grid-template-columns: 1fr; } .vc { justify-self: start; } }
+  .rule { background: var(--ink); color: #C9D3E0; border-radius: 24px; padding: 28px 24px; position: relative; overflow: hidden; }
+  .rule h3 { color: #FBF7EF; font-size: clamp(24px, 4.5vw, 32px); font-weight: 800; margin-bottom: 12px; }
+  .rule h3 em { font-style: normal; color: var(--gold); }
+  .rule p { font-size: 16px; position: relative; z-index: 1; padding-right: 72px; }
+  .rule .big-spark { position: absolute; right: -14px; bottom: -14px; width: 110px; color: var(--gold); opacity: .22; }
+  @media (min-width: 900px) { .safe { grid-template-columns: 1fr 1fr; gap: 40px; } }
+
+  /* impact */
+  .impact { padding: 0 0 56px; }
+  .impact-card { background: var(--surface); border: 1px solid var(--line); border-radius: 24px; padding: 24px; box-shadow: var(--shadow); }
+  .impact-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 18px; }
+  .impact-head h2 { font-size: 26px; font-weight: 800; }
+  .impact-head .live { font-size: 13px; }
+  .impact-head .live::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--t-diy); margin-right: 7px; animation: ping 2s infinite; }
+  @keyframes ping { 50% { box-shadow: 0 0 0 6px rgba(35,112,58,.2); } }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 16px; list-style: none; }
+  .stat .val { display: block; font: 800 clamp(30px, 7vw, 46px)/1.05 var(--f-head); color: var(--accent-text); font-variant-numeric: tabular-nums; }
+  .stat .lbl { display: block; margin-top: 4px; font-size: 14px; }
+  @media (min-width: 760px) { .stats { grid-template-columns: repeat(4, 1fr); } }
+  .stops { margin-top: 20px; font-size: 15px; }
+  .stops strong { color: var(--head); }
+  .tierbar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--line); margin-top: 14px; }
+  .tierbar span { display: block; height: 100%; min-width: 3px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; list-style: none; margin-top: 10px; font-size: 13px; }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; box-shadow: 0 0 0 1px rgba(128,128,128,.4); }
+  .legend b { color: var(--head); font-weight: 700; }
+  .first { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .first a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-text); font-weight: 700; text-decoration: none; }
+  .first a:hover, .first a:focus-visible { text-decoration: underline; }
+
+  /* aws */
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; list-style: none; }
+  .chip { background: var(--surface); border: 1.5px solid var(--line); border-radius: 999px; padding: 8px 15px; font-size: 14px; font-weight: 700; color: var(--head); }
+  .chip.k { border-color: var(--gold); }
+
+  /* faq */
+  .faq { display: grid; gap: 10px; max-width: 760px; }
+  details { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+  summary { cursor: pointer; list-style: none; min-height: 52px; padding: 14px 52px 14px 18px; font: 700 17px/1.3 var(--f-head); color: var(--head); position: relative; display: flex; align-items: center; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; position: absolute; right: 18px; top: 50%; transform: translateY(-50%); font: 700 24px/1 var(--f-body); color: var(--accent-text); transition: transform .2s; }
+  details[open] summary::after { content: "\2212"; }
+  details p { padding: 0 18px 16px; font-size: 15.5px; }
+
+  footer { background: var(--ink); color: #C9D3E0; padding: 34px 0 calc(var(--safe-b) + 30px); margin-top: 24px; }
+  footer .row { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; justify-content: space-between; }
+  footer .logo { color: #FBF7EF; }
+  footer .logo .mark { background: #223455; }
+  footer p { font-size: 14px; max-width: 52ch; }
+  footer a { color: var(--gold); font-weight: 700; display: inline-flex; min-height: 44px; align-items: center; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
 </style>
+<script>document.documentElement.classList.add("js");</script>
 </head>
 <body>
-<div class="wrap">
-  <header><span aria-hidden="true">🛠️</span> Jugaad Fixer <span class="tag">AI repair expert on WhatsApp</span></header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.5l2.2 6.3 6.3 2.2-6.3 2.2L12 18.5l-2.2-6.3L3.5 10l6.3-2.2zM19 15l1 2.8 2.8 1-2.8 1L19 23l-1-3.2-2.8-1 2.8-1z"/></symbol>
+    <symbol id="i-wrench" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
+    <symbol id="i-wa" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 21l1.6-4.8A9 9 0 1 1 8 19.6z"/><path fill="currentColor" d="M9 8.5c0 3.5 3 6.500 6.500 6.500l1-1.800-2-1-1 .8c-1-.4-1.800-1.200-2.200-2.200l.8-1-1-2z"/></symbol>
+    <symbol id="i-cam" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="M3 8h3.500l1.800-2.500h7.400L17.500 8H21v11H3z M12 16.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7z"/></symbol>
+    <symbol id="i-q" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 5h16v11H9l-5 4zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.400-1 .8-1 1.500"/><circle cx="12" cy="14.500" r=".6" fill="currentColor"/></symbol>
+    <symbol id="i-scale" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3v18M6 21h12M5 7h14M5 7l-3 7a3.500 3.500 0 0 0 6 0zM19 7l-3 7a3.500 3.500 0 0 0 6 0z"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 2.500h8l5 5V21.500H6zM14 2.500v5h5M9 12h7M9 15.500h7M9 19h4"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21a2 2 0 0 0 4 0M3 4l2 2M21 4l-2 2"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="12" r="3.500"/><path d="M10.500 12H21M17 12v3M20 12v2.500"/><path d="M5.500 6.500l-1-2M9 6l1-2M2 10.500l-1.500-.5"/></g></symbol>
+  </defs>
+</svg>
 
-  <section class="hero">
+<div class="wrap">
+  <header class="bar">
+    <a class="logo" href="#top" aria-label="Jugaad Fixer home">
+      <span class="mark"><svg aria-hidden="true"><use href="#i-wrench"/></svg></span>
+      Jugaad Fixer
+    </a>
+    <span class="tag">AI repair expert on WhatsApp</span>
+    <a class="btn ghost sm cta-sm" href="/call">Video call</a>
+  </header>
+
+  <main id="top">
+  <section class="hero" aria-labelledby="h1">
     <div>
-      <h1>Fix anything broken <em>just WhatsApp a photo</em></h1>
-      <p class="lede">Mixer, fan, phone, chair, bicycle, tap. Tell it in any language. You get a clear answer: fix it yourself, or call an expert, and why.</p>
-      <div class="ctas">
-        <a id="wa" class="btn primary disabled" href="#" target="_blank" rel="noopener">💬 Chat on WhatsApp</a>
-        <a class="btn ghost" href="/call">📹 Try a live video call</a>
+      <div class="wm" aria-hidden="true"><span class="hi" lang="hi">जुगाड़</span><svg class="spark"><use href="#i-spark"/></svg></div>
+      <h1 id="h1">Jugaad Fixer</h1>
+      <p class="promise">Send a photo of anything broken. <strong>Know if it's safe to fix &mdash; and how.</strong></p>
+      <div class="cta-row">
+        <div>
+          <div class="ctas">
+            <a id="wa" class="btn primary disabled" href="#" target="_blank" rel="noopener" aria-disabled="true"><svg aria-hidden="true"><use href="#i-wa"/></svg> Chat on WhatsApp</a>
+            <a class="btn ghost" href="/call"><svg aria-hidden="true"><use href="#i-cam"/></svg> Try a video call</a>
+          </div>
+          <p id="note" class="note" role="status">Checking the bot…</p>
+        </div>
+        <div id="qrcard" class="qrbox hidden">
+          <div id="qr"></div>
+          <b>Scan with your phone</b>
+          <span id="num"></span>
+        </div>
       </div>
-      <p id="note" class="note">Checking the bot…</p>
     </div>
-    <div id="qrcard" class="card hidden">
-      <h2>On a computer?</h2>
-      <p class="hint">Scan with your phone camera to open the chat.</p>
-      <div id="qr"></div>
-      <p id="num" class="number"></p>
+
+    <div class="phone-wrap" aria-label="Example WhatsApp conversation" role="group">
+      <div class="phone">
+        <div class="screen">
+          <div class="chat-head">
+            <span class="avatar" aria-hidden="true"><svg><use href="#i-wrench"/></svg></span>
+            <div><b>Jugaad Fixer</b><small>online</small></div>
+          </div>
+          <div class="chat" id="chat">
+            <div class="msg me" data-m>
+              <div class="photo" aria-hidden="true"><svg><use href="#i-key"/></svg></div>
+              keys are stuck
+            </div>
+            <div class="msg bot typing" data-m data-typing aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="msg bot" data-m>Does the key move at all, or is it fully jammed? Any dirt or spill under it?</div>
+            <div class="msg me" data-m>Sticky, after chai spilled</div>
+            <div class="msg bot typing" data-m data-typing aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="msg bot" data-m>
+              <span class="vchip">🟢 You can fix this at home</span>
+              <div class="vmeta">Risk 2/10 · about 15 min</div>
+            </div>
+            <div class="msg bot" data-m>
+              <div class="pdf"><span class="ic">PDF</span><span><b>📄 Keyboard clean-up guide</b><small>6 steps · with pictures</small></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -132,36 +312,111 @@
       </div>
     </div>
   </section>
-
-  <h2 class="sec">How it works</h2>
-  <section class="steps">
-    <div class="step"><div class="n">1</div><h3>Send a photo or voice note</h3><p>In any Indian language, or just type. No app to install.</p></div>
-    <div class="step"><div class="n">2</div><h3>It asks 1 to 3 questions</h3><p>Only what a technician would ask, one at a time.</p></div>
-    <div class="step"><div class="n">3</div><h3>Clear verdict</h3><p>Home fix or expert, with the reasons and safety notes.</p></div>
-    <div class="step"><div class="n">4</div><h3>Guide and live help</h3><p>An illustrated step-by-step PDF, guided repair in chat, or a live video call.</p></div>
-    <div class="step"><div class="n">5</div><h3>We check in and remember</h3><p>We check in on day 1, 3 and 7, and remember your repairs. Reply <em>stop</em> any time.</p></div>
-  </section>
-
-  <section class="aws">
-    <p>Built on AWS</p>
-    <div class="chips">
-      <span class="chip">Amazon Bedrock · Nova</span><span class="chip">Nova Canvas</span><span class="chip">Transcribe</span>
-      <span class="chip">Polly</span><span class="chip">S3</span><span class="chip">DynamoDB</span><span class="chip">EventBridge Scheduler</span><span class="chip">SQS</span><span class="chip">EC2</span>
-    </div>
-  </section>
-  <p class="privacy">Your messages are only used to help with your repair. Groups are never read.</p>
+  </main>
 </div>
+
+<section class="block alt" aria-labelledby="how-h">
+  <div class="wrap">
+    <span class="eyebrow">How it works</span>
+    <h2 class="sec" id="how-h">Five steps. No app to install.</h2>
+    <p class="sub">Everything happens in a normal WhatsApp chat, in any language, by photo, voice note or text.</p>
+    <ol class="steps">
+      <li class="step"><span class="ico"><svg aria-hidden="true"><use href="#i-cam"/></svg></span><span class="n">1 · Send</span><h3>Send a photo</h3><p>Or a voice note or text, in your language.</p></li>
+      <li class="step"><span class="ico"><svg aria-hidden="true"><use href="#i-q"/></svg></span><span class="n">2 · Ask</span><h3>1 to 3 questions</h3><p>Only what a technician would ask, one at a time.</p></li>
+      <li class="step"><span class="ico"><svg aria-hidden="true"><use href="#i-scale"/></svg></span><span class="n">3 · Decide</span><h3>A clear verdict</h3><p>Fix it yourself or call an expert, with reasons.</p></li>
+      <li class="step"><span class="ico"><svg aria-hidden="true"><use href="#i-doc"/></svg></span><span class="n">4 · Fix</span><h3>Guide and live help</h3><p>Illustrated PDF, guided chat, or a live video call.</p></li>
+      <li class="step"><span class="ico"><svg aria-hidden="true"><use href="#i-bell"/></svg></span><span class="n">5 · Follow up</span><h3>We check in</h3><p>On day 1, 3 and 7, and remember you. Reply <em>stop</em> any time.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="block" aria-labelledby="safe-h">
+  <div class="wrap safe">
+    <div>
+      <span class="eyebrow">Safe by design</span>
+      <h2 class="sec" id="safe-h">Every answer comes with a verdict.</h2>
+      <p class="sub">Always a label in words, never just a colour.</p>
+      <ul class="verdicts">
+        <li><span class="vc diy">🟢 Home fix</span><p>Safe to do yourself with common tools.</p></li>
+        <li><span class="vc careful">🟡 Careful home fix</span><p>Doable, but follow the safety steps closely.</p></li>
+        <li><span class="vc warranty">🔵 Use warranty</span><p>Still covered. Opening it could void it.</p></li>
+        <li><span class="vc expert">🔴 Needs an expert</span><p>Too risky or too complex for home.</p></li>
+        <li><span class="vc stop">⛔ Stop now</span><p>Unsafe right now. Switch off and step away.</p></li>
+      </ul>
+    </div>
+    <div class="rule">
+      <svg class="big-spark" aria-hidden="true"><use href="#i-spark"/></svg>
+      <h3>The AI looks. <em>The code decides.</em></h3>
+      <p>The AI reads your photo and describes what it sees. Fixed safety rules in code, not the AI, pick the verdict, so a risky repair can't be talked into looking safe.</p>
+    </div>
+  </div>
+</section>
+
+<section class="block alt" aria-labelledby="aws-h">
+  <div class="wrap">
+    <span class="eyebrow">Built on AWS</span>
+    <h2 class="sec" id="aws-h">Powered by AWS, end to end.</h2>
+    <ul class="chips" style="margin-top:18px">
+      <li class="chip k">Amazon Bedrock · Nova</li><li class="chip k">Nova Canvas</li><li class="chip k">Knowledge Bases</li>
+      <li class="chip">Transcribe</li><li class="chip">Polly</li><li class="chip">S3</li><li class="chip">DynamoDB</li>
+      <li class="chip">EventBridge Scheduler + SQS</li><li class="chip">EC2</li>
+    </ul>
+  </div>
+</section>
+
+<section class="block" aria-labelledby="faq-h">
+  <div class="wrap">
+    <span class="eyebrow">Questions</span>
+    <h2 class="sec" id="faq-h">Good to know</h2>
+    <div class="faq" style="margin-top:18px">
+      <details><summary>Is it free?</summary><p>Chatting on WhatsApp is free to try. There is nothing to install and no sign-up.</p></details>
+      <details><summary>Which languages?</summary><p>Any Indian language, plus English and Hinglish. Send text, a voice note or a photo and it replies in yours.</p></details>
+      <details><summary>Is my data private?</summary><p>Your messages are only used to help with your repair. Groups are never read. Reply <em>stop</em> any time to stop follow-ups.</p></details>
+      <details><summary>What can it fix?</summary><p>Mixers, fans, phones, chairs, bicycles, taps and most household things. For anything dangerous, like gas or mains wiring, it tells you to stop and call an expert.</p></details>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap row">
+    <div>
+      <a class="logo" href="#top" style="min-height:44px"><span class="mark"><svg aria-hidden="true"><use href="#i-wrench"/></svg></span> Jugaad Fixer</a>
+      <p style="margin-top:8px">Your messages are only used to help with your repair. Groups are never read.</p>
+    </div>
+    <a href="/call">Try a live video call &rarr;</a>
+  </div>
+</footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 
-// ---- Live impact ----
+// ---- Chat demo (decorative loop; everything visible with reduced motion or no JS)
+(() => {
+  const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const items = Array.from(document.querySelectorAll("#chat [data-m]"));
+  if (reduce) { items.forEach(el => { el.classList.add("on"); if (el.hasAttribute("data-typing")) el.classList.add("off"); }); return; }
+  let timers = [];
+  const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+  function play() {
+    items.forEach(el => el.classList.remove("on", "off"));
+    let t = 700;
+    items.forEach((el, i) => {
+      later(() => el.classList.add("on"), t);
+      if (el.hasAttribute("data-typing")) { t += 1100; later(() => el.classList.add("off"), t); }
+      else t += i === 0 ? 1100 : 1700;
+    });
+    later(play, t + 5000);
+  }
+  play();
+})();
+
+// ---- Live impact
 (() => {
   const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const fmt = {
     int: v => Math.round(v).toLocaleString("en-IN"),
-    inr: v => "\u20B9" + Math.round(v).toLocaleString("en-IN"),
+    inr: v => "₹" + Math.round(v).toLocaleString("en-IN"),
     kg: v => v.toLocaleString("en-IN", { maximumFractionDigits: v < 100 ? 1 : 0 }),
     pct: v => Math.round(v) + "%"
   };
@@ -253,6 +508,7 @@ const $ = id => document.getElementById(id);
   wa.href = bot.wa_link;
   $("first-link").href = bot.wa_link;
   wa.classList.remove("disabled");
+  wa.removeAttribute("aria-disabled");
   if (bot.status === "WORKING") {
     note.textContent = "Online now. Say hi and send a photo.";
   } else {

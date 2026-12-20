@@ -3,93 +3,248 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0f0d">
+<meta name="theme-color" content="#15233B">
 <title>Jugaad Fixer Live</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700&family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #0b0f0d; --panel: rgba(16, 22, 19, .82); --text: #f2f5f3; --muted: #a9b5ae;
-    --accent: #25d366; --danger: #ef4444; --diy: #22c55e; --careful: #eab308;
-    --warranty: #3b82f6; --expert: #ef4444; --stop: #b91c1c;
+    --ink: #15233B; --paper: #FBF7EF; --sand: #F3EBDC; --gold: #F2A007; --rust: #A34F00;
+    --bg: #FBF7EF; --surface: #ffffff; --head: #15233B; --text: #3D4A5C; --line: #E4D9C3; --accent-text: #A34F00; --danger: #B3261E;
+    --f-head: "Bricolage Grotesque", "DM Sans", system-ui, sans-serif;
+    --f-body: "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --f-hi: "Baloo 2", "Noto Sans Devanagari", system-ui, sans-serif;
+    --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px);
+    --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
+    --ctrl-h: calc(118px + var(--sb));
   }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #15233B; --surface: #1F3252; --head: #FBF7EF; --text: #C9D3E0; --line: #324767; --accent-text: #F2A007; --danger: #FF8A80; }
+  }
+  :root[data-theme="dark"] { --bg: #15233B; --surface: #1F3252; --head: #FBF7EF; --text: #C9D3E0; --line: #324767; --accent-text: #F2A007; --danger: #FF8A80; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; background: var(--bg); color: var(--text);
-    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
-  .top { position: fixed; top: 0; left: 0; right: 0; padding: calc(env(safe-area-inset-top) + 12px) 16px 12px;
-    display: flex; align-items: center; gap: 10px; background: linear-gradient(#000a, #0000); z-index: 2; }
-  .top b { font-size: 17px; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
-  .dot.live { background: var(--accent); box-shadow: 0 0 0 4px #25d36633; animation: pulse 1.6s infinite; }
-  .dot.speaking { background: #60a5fa; }
-  @keyframes pulse { 50% { box-shadow: 0 0 0 8px #25d36611; } }
-  .top .sub { color: var(--muted); font-size: 13px; margin-left: auto; text-align: right; max-width: 45%;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .captions { position: fixed; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 108px);
-    display: flex; flex-direction: column; gap: 6px; z-index: 2; pointer-events: none; }
-  .cap { align-self: flex-start; max-width: 92%; background: var(--panel); backdrop-filter: blur(8px);
-    padding: 8px 12px; border-radius: 14px; font-size: 15px; }
-  .cap.user { align-self: flex-end; background: #1f6f43cc; }
-  .controls { position: fixed; bottom: 0; left: 0; right: 0; z-index: 3;
-    padding: 16px 16px calc(env(safe-area-inset-bottom) + 20px);
-    display: flex; justify-content: center; gap: 22px; background: linear-gradient(#0000, #000c); }
-  .btn { width: 60px; height: 60px; border-radius: 50%; border: 0; background: #ffffff26; color: var(--text);
-    display: grid; place-items: center; cursor: pointer; backdrop-filter: blur(8px); }
-  .btn svg { width: 26px; height: 26px; }
-  .btn.off { background: var(--text); color: var(--bg); }
-  .btn.end { background: var(--danger); }
-  .verdict { position: fixed; left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 58px); z-index: 4;
-    background: var(--panel); backdrop-filter: blur(12px); border-radius: 16px; padding: 14px 16px;
-    border-left: 6px solid var(--muted); transform: translateY(-140%); transition: transform .35s ease; }
-  .verdict.show { transform: none; }
-  .verdict h3 { font-size: 16px; margin-bottom: 4px; }
-  .verdict p { color: var(--muted); font-size: 14px; }
-  .verdict a { color: var(--accent); font-size: 14px; display: inline-block; margin-top: 6px; margin-right: 12px; }
-  .verdict .x { position: absolute; top: 8px; right: 12px; background: none; border: 0; color: var(--muted); font-size: 20px; }
-  .start { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 24px;
-    background: radial-gradient(circle at 50% 30%, #12301f, var(--bg) 70%); text-align: center; }
-  .start h1 { font-size: 26px; margin-bottom: 8px; }
-  .start p { color: var(--muted); max-width: 340px; margin: 0 auto 28px; }
-  .start button { background: var(--accent); color: #062612; border: 0; border-radius: 999px;
-    font-size: 18px; font-weight: 700; padding: 16px 36px; cursor: pointer; }
-  .start small { display: block; margin-top: 16px; color: var(--muted); font-size: 13px; }
-  .hidden { display: none !important; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font: 400 16px/1.5 var(--f-body); overflow: hidden; -webkit-text-size-adjust: 100%; }
+  h1, h2, h3 { font-family: var(--f-head); color: var(--head); line-height: 1.15; }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; border-radius: 8px; }
+  button { font: inherit; }
+  svg { display: block; }
+
+  /* ---------- full-screen cards (pre-call + end) ---------- */
+  .screen { position: fixed; inset: 0; z-index: 10; height: 100vh; height: 100dvh; overflow-y: auto; display: flex;
+    padding: calc(var(--st) + 20px) max(20px, var(--sr)) calc(var(--sb) + 20px) max(20px, var(--sl)); background: var(--bg); }
+  .screen::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(circle at 85% 8%, rgba(242,160,7,.20), transparent 45%), radial-gradient(circle at 5% 95%, rgba(242,160,7,.10), transparent 40%); }
+  .card { position: relative; margin: auto; width: 100%; max-width: 440px; text-align: center; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .brand .hi { font: 700 38px/1.2 var(--f-hi); color: var(--accent-text); }
+  .brand .mark { width: 34px; height: 34px; border-radius: 11px; background: var(--ink); color: var(--gold); display: grid; place-items: center; }
+  .brand .mark svg { width: 21px; height: 21px; }
+  .card h1 { font-size: clamp(28px, 8vw, 36px); font-weight: 800; margin-bottom: 8px; }
+  .card .lead { margin-bottom: 22px; font-size: 17px; }
+  .how { list-style: none; text-align: left; display: grid; gap: 10px; margin: 0 0 24px; }
+  .how li { display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 10px 14px 10px 10px; font-size: 15.5px; }
+  .how .n { width: 40px; height: 40px; border-radius: 12px; background: var(--ink); color: var(--gold); display: grid; place-items: center; }
+  .how .n svg { width: 22px; height: 22px; }
+  .how b { color: var(--head); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; width: 100%; border: 2px solid transparent; border-radius: 999px; cursor: pointer;
+    padding: 14px 26px; font: 700 18px/1.1 var(--f-body); text-decoration: none; }
+  .btn svg { width: 24px; height: 24px; }
+  .btn.primary { background: var(--gold); color: var(--ink); box-shadow: 0 6px 0 #B97800, 0 12px 24px rgba(242,160,7,.35); }
+  .btn.primary:active { transform: translateY(4px); box-shadow: 0 2px 0 #B97800; }
+  .btn.primary:disabled { opacity: .6; cursor: default; }
+  .btn.ghost { background: transparent; color: var(--head); border-color: var(--head); min-height: 52px; font-size: 16px; }
+  .btn + .btn { margin-top: 16px; }
+  .fine { margin-top: 16px; font-size: 13.5px; }
+  .hint { text-align: left; background: var(--surface); border: 2px solid var(--danger); border-radius: 16px; padding: 14px 16px; margin: 0 0 18px; font-size: 14.5px; }
+  .hint strong { display: block; color: var(--head); font-size: 16px; margin-bottom: 4px; }
+  .hint details { margin-top: 8px; }
+  .hint summary { cursor: pointer; font-weight: 700; color: var(--head); min-height: 44px; display: flex; align-items: center; }
+  .hint ol { padding-left: 20px; margin: 2px 0 8px; }
+  .icon-big { width: 76px; height: 76px; border-radius: 24px; background: var(--ink); color: var(--gold); display: grid; place-items: center; margin: 0 auto 16px; }
+  .icon-big svg { width: 40px; height: 40px; }
+  .icon-big.bad { background: var(--danger); color: #fff; }
+  #endMsg { margin: 8px auto 22px; max-width: 36ch; font-size: 17px; }
+
+  /* ---------- in-call ---------- */
+  .call { position: fixed; inset: 0; z-index: 1; height: 100vh; height: 100dvh; display: grid; grid-template-columns: 1fr; background: #0A1426; color: #FBF7EF; }
+  .stage { position: relative; overflow: hidden; background: #000; min-height: 0; grid-area: 1 / 1; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+  .stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; opacity: 0; box-shadow: inset 0 0 0 5px var(--gold), inset 0 0 40px rgba(242,160,7,.55); transition: opacity .3s; }
+  .stage.watching::after { opacity: 1; animation: ring 1.6s ease-in-out infinite; }
+  @keyframes ring { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+
+  .top { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; align-items: center; gap: 10px;
+    padding: calc(var(--st) + 12px) max(14px, var(--sr)) 26px max(14px, var(--sl)); background: linear-gradient(rgba(10,20,38,.72), rgba(10,20,38,0)); }
+  .pill { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 14px; border-radius: 999px; background: rgba(21,35,59,.88); color: #FBF7EF; font-weight: 700; font-size: 14.5px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 0 0 1.5px rgba(251,247,239,.25); }
+  .pill .dot { width: 10px; height: 10px; border-radius: 50%; background: #8E9CB1; flex: none; }
+  .pill[data-state="connecting"] .dot { background: var(--gold); animation: blink 1s infinite; }
+  .pill[data-state="listening"] .dot { background: #5FD38A; box-shadow: 0 0 0 4px rgba(95,211,138,.28); }
+  .pill[data-state="speaking"] { background: var(--gold); color: var(--ink); }
+  .pill[data-state="speaking"] .dot { background: var(--ink); animation: blink .8s infinite; }
+  .pill[data-state="watching"] { background: var(--gold); color: var(--ink); animation: pillpulse 1.6s ease-in-out infinite; }
+  .pill[data-state="watching"] .dot, .pill[data-state="done"] .dot { display: none; }
+  .pill[data-state="done"] { background: #23703A; color: #fff; }
+  @keyframes blink { 50% { opacity: .35; } }
+  @keyframes pillpulse { 50% { box-shadow: 0 0 0 6px rgba(242,160,7,.35); } }
+  .item { margin-left: auto; min-width: 0; max-width: 45%; font-weight: 700; font-size: 15px; color: #FBF7EF; text-shadow: 0 1px 3px rgba(0,0,0,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .controls { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; display: flex; justify-content: center; align-items: flex-start; gap: clamp(18px, 7vw, 34px);
+    padding: 28px max(16px, var(--sr)) calc(var(--sb) + 16px) max(16px, var(--sl)); background: linear-gradient(rgba(10,20,38,0), rgba(10,20,38,.85)); }
+  .ctl { display: flex; flex-direction: column; align-items: center; gap: 6px; background: none; border: 0; color: #FBF7EF; cursor: pointer; min-width: 64px; font-size: 13px; font-weight: 500; }
+  .ctl .c { width: 64px; height: 64px; border-radius: 50%; background: rgba(251,247,239,.2); border: 1.5px solid rgba(251,247,239,.35); display: grid; place-items: center; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  .ctl svg { width: 28px; height: 28px; }
+  .ctl[aria-pressed="true"] .c { background: #FBF7EF; color: var(--ink); }
+  .ctl.end .c { background: #D93025; border-color: #D93025; color: #fff; }
+  .ctl .slash { display: none; }
+  .ctl[aria-pressed="true"] .slash { display: block; }
+  .ctl:active .c { transform: scale(.94); }
+
+  /* panel: captions + verdict */
+  .panel { position: absolute; left: 0; right: 0; bottom: var(--ctrl-h); z-index: 3; display: flex; flex-direction: column; gap: 10px; max-height: calc(100% - var(--ctrl-h) - var(--st) - 70px);
+    padding: 0 max(12px, var(--sr)) 4px max(12px, var(--sl)); pointer-events: none; }
+  .panel > * { pointer-events: auto; }
+  .panel-title { display: none; }
+  .caps { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 36vh; max-height: 36dvh; padding: 12px; border-radius: 20px; background: rgba(10,20,38,.72);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); scroll-behavior: smooth; overscroll-behavior: contain; }
+  .caps:empty { display: none; }
+  .cap { align-self: flex-start; max-width: 92%; padding: 9px 14px; border-radius: 16px 16px 16px 4px; background: rgba(251,247,239,.14); color: #FBF7EF; font-size: 18px; line-height: 1.38; }
+  .cap.user { align-self: flex-end; border-radius: 16px 16px 4px 16px; background: var(--gold); color: var(--ink); font-weight: 500; }
+
+  .verdict { position: relative; background: var(--paper); color: var(--text); border-radius: 22px; padding: 16px 18px 16px; box-shadow: 0 -4px 30px rgba(0,0,0,.35); }
+  .verdict.show { animation: slideup .4s cubic-bezier(.2,.9,.3,1) both; }
+  @keyframes slideup { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+  .vchip { display: inline-flex; align-items: center; padding: 7px 14px; border-radius: 999px; font-weight: 700; font-size: 15.5px; line-height: 1.15; color: #fff; background: #15233B; margin-bottom: 8px; max-width: calc(100% - 52px); }
+  .vchip[data-tier="diy"] { background: #23703A; }
+  .vchip[data-tier="diy_careful"] { background: #F2A007; color: #15233B; }
+  .vchip[data-tier="warranty"] { background: #1F5FA8; }
+  .vchip[data-tier="expert"] { background: #B3261E; }
+  .vchip[data-tier="stop"] { background: #15233B; color: #F2A007; box-shadow: inset 0 0 0 2px #F2A007; }
+  .verdict h3 { font-size: 19px; font-weight: 800; color: #15233B; }
+  .verdict .risk { font-size: 13.5px; color: #3D4A5C; margin: 2px 0 6px; }
+  .verdict ul { padding-left: 20px; font-size: 15.5px; color: #3D4A5C; margin-bottom: 6px; }
+  .verdict li + li { margin-top: 2px; }
+  .vlinks { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+  .vlinks a { display: inline-flex; align-items: center; min-height: 44px; color: #A34F00; font-weight: 700; font-size: 15px; }
+  .verdict .x { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: transparent; color: #15233B; cursor: pointer; display: grid; place-items: center; }
+  .verdict .x svg { width: 22px; height: 22px; }
+
+  /* wide screens + landscape phones: camera left, panel right */
+  @media (min-width: 900px), (orientation: landscape) and (min-width: 560px) {
+    .call { grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); }
+    .stage { grid-area: auto; }
+    .panel { position: static; z-index: auto; max-height: none; min-height: 0; background: #0F1D33; padding: calc(var(--st) + 14px) max(14px, var(--sr)) calc(var(--sb) + 14px) 14px; gap: 12px; pointer-events: auto; border-left: 1px solid rgba(251,247,239,.12); }
+    .panel-title { display: block; font: 800 16px/1 var(--f-head); color: #FBF7EF; letter-spacing: .02em; }
+    .panel-title span { display: block; font: 500 12.5px/1.3 var(--f-body); color: #C9D3E0; margin-top: 4px; letter-spacing: 0; }
+    .caps { flex: 1 1 auto; max-height: none; background: rgba(251,247,239,.05); backdrop-filter: none; -webkit-backdrop-filter: none; }
+    .caps:empty { display: flex; }
+    .caps:empty::before { content: "Captions will appear here."; color: #A9B6C9; font-size: 15px; padding: 6px; }
+    .verdict { order: -1; flex: none; }
+    .controls { background: linear-gradient(rgba(10,20,38,0), rgba(10,20,38,.85)); padding-bottom: calc(var(--sb) + 14px); }
+    .stage { --ctrl-h: 0px; }
+  }
+  @media (orientation: landscape) and (max-height: 500px) {
+    .ctl { font-size: 0; gap: 0; } .ctl .c { width: 52px; height: 52px; } .controls { padding-top: 16px; gap: 20px; }
+    .cap { font-size: 16px; } .top { padding-bottom: 14px; }
+  }
+  @media (min-width: 1100px) { .cap { font-size: 20px; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    .stage.watching::after { opacity: 1; }
+  }
 </style>
 </head>
 <body>
-<video id="video" autoplay playsinline muted></video>
 
-<div class="top">
-  <span class="dot" id="dot"></span><b>Jugaad Fixer</b>
-  <span class="sub" id="sub">Live repair call</span>
-</div>
-
-<div class="verdict" id="verdict">
-  <button class="x" onclick="verdictEl.classList.remove('show')" aria-label="Close">×</button>
-  <h3 id="vTitle"></h3><p id="vBody"></p><div id="vLinks"></div>
-</div>
-
-<div class="captions" id="captions"></div>
-
-<div class="controls hidden" id="controls">
-  <button class="btn" id="micBtn" aria-label="Mute">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-  </button>
-  <button class="btn end" id="endBtn" aria-label="End call">
-    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 15.5c5-4.7 13-4.7 18 0l-2.3 2.3a1 1 0 0 1-1.3.1l-2.3-1.6a1 1 0 0 1-.4-.9l.2-1.7a12 12 0 0 0-5.8 0l.2 1.7a1 1 0 0 1-.4.9l-2.3 1.6a1 1 0 0 1-1.3-.1z"/></svg>
-  </button>
-  <button class="btn" id="flipBtn" aria-label="Flip camera">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><path d="M9 13a3 3 0 0 0 5.2 2M15 13a3 3 0 0 0-5.2-2"/></svg>
-  </button>
-</div>
-
-<div class="start" id="start">
-  <div>
-    <h1>🛠️ Live repair call</h1>
-    <p>Point your camera at the broken item. I'll look, listen, and guide you - in your language.</p>
-    <button id="startBtn">Start video call</button>
-    <small>Uses your camera and microphone. Nothing is recorded.</small>
+<!-- ======== Pre-call ======== -->
+<main class="screen" id="start" aria-labelledby="startH">
+  <div class="card">
+    <div class="brand"><span class="hi" lang="hi" aria-hidden="true">जुगाड़</span><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-wrench"/></svg></span></div>
+    <h1 id="startH">Live repair call</h1>
+    <p class="lead">I'll see your camera and talk you through it.</p>
+    <ol class="how">
+      <li><span class="n"><svg viewBox="0 0 24 24"><use href="#i-cam"/></svg></span><span><b>Point your camera</b> at the broken thing.</span></li>
+      <li><span class="n"><svg viewBox="0 0 24 24"><use href="#i-mic"/></svg></span><span><b>Just talk</b> in your language. No typing.</span></li>
+      <li><span class="n"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg></span><span><b>Get a verdict</b> and the next step, live.</span></li>
+    </ol>
+    <div class="hint" id="permHint" role="alert" hidden>
+      <strong id="permTitle">Camera or microphone is blocked</strong>
+      <span id="permText">Please allow access, then tap the button again.</span>
+      <details open>
+        <summary>iPhone (Safari)</summary>
+        <ol><li>Tap <b>aA</b> in the address bar, then <b>Website Settings</b>.</li><li>Set <b>Camera</b> and <b>Microphone</b> to <b>Allow</b>.</li><li>Reload this page.</li></ol>
+      </details>
+      <details>
+        <summary>Android (Chrome)</summary>
+        <ol><li>Tap the lock or settings icon next to the address bar.</li><li>Open <b>Permissions</b> and allow <b>Camera</b> and <b>Microphone</b>.</li><li>Reload this page.</li></ol>
+      </details>
+    </div>
+    <button class="btn primary" id="startBtn" type="button"><svg viewBox="0 0 24 24"><use href="#i-cam"/></svg><span id="startLabel">Start video call</span></button>
+    <p class="fine">Uses your camera and microphone. Nothing is recorded.</p>
   </div>
+</main>
+
+<!-- ======== In-call ======== -->
+<div class="call" id="call" hidden>
+  <div class="stage" id="stage">
+    <video id="video" autoplay playsinline muted></video>
+    <div class="top">
+      <div class="pill" id="pill" data-state="connecting" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="pillText">Connecting…</span></div>
+      <span class="item" id="item" hidden></span>
+    </div>
+    <div class="controls" id="controls">
+      <button class="ctl" id="micBtn" type="button" aria-label="Mute microphone" aria-pressed="false">
+        <span class="c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg></span>
+        <span id="micLbl">Mute</span>
+      </button>
+      <button class="ctl end" id="endBtn" type="button" aria-label="End call">
+        <span class="c"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 15.5c5-4.7 13-4.7 18 0l-2.3 2.3a1 1 0 0 1-1.3.1l-2.3-1.6a1 1 0 0 1-.4-.9l.2-1.7a12 12 0 0 0-5.8 0l.2 1.7a1 1 0 0 1-.4.9l-2.3 1.6a1 1 0 0 1-1.3-.1z"/></svg></span>
+        <span>End</span>
+      </button>
+      <button class="ctl" id="flipBtn" type="button" aria-label="Flip camera" hidden>
+        <span class="c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><path d="M9 13a3 3 0 0 0 5.2 2M15 13a3 3 0 0 0-5.2-2"/></svg></span>
+        <span>Flip</span>
+      </button>
+    </div>
+  </div>
+
+  <aside class="panel" aria-label="Captions and verdict">
+    <div class="panel-title">Jugaad Fixer<span>Live captions and verdict</span></div>
+    <div class="verdict" id="verdict" hidden>
+      <button class="x" id="vClose" type="button" aria-label="Close verdict"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <span class="vchip" id="vChip" data-tier="">Verdict</span>
+      <h3 id="vTitle"></h3>
+      <p class="risk" id="vRisk"></p>
+      <ul id="vReasons"></ul>
+      <div class="vlinks" id="vLinks"></div>
+    </div>
+    <div class="caps" id="captions" role="log" aria-live="off" aria-label="Captions"></div>
+  </aside>
 </div>
+
+<!-- ======== End / error / expired ======== -->
+<main class="screen" id="endScreen" aria-labelledby="endH" hidden>
+  <div class="card">
+    <div class="icon-big" id="endIcon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
+    <h1 id="endH">Call ended</h1>
+    <p id="endMsg"></p>
+    <a class="btn primary" id="waBtn" href="#" target="_blank" rel="noopener" hidden><svg viewBox="0 0 24 24"><use href="#i-wa"/></svg><span>Back to WhatsApp</span></a>
+    <button class="btn ghost" id="againBtn" type="button">Start again</button>
+  </div>
+</main>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="i-wrench" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
+    <symbol id="i-cam" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="M3 8h3.5l1.8-2.5h7.4L17.5 8H21v11H3zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></g></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18.2v.1"/></g></symbol>
+    <symbol id="i-wa" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 21l1.6-4.8A9 9 0 1 1 8 19.6z"/><path fill="currentColor" d="M9 8.5c0 3.5 3 6.5 6.5 6.5l1-1.8-2-1-1 .8c-1-.4-1.8-1.2-2.2-2.2l.8-1-1-2z"/></symbol>
+  </defs>
+</svg>
 
 <script>
 const token = location.pathname.split("/").pop();
@@ -106,25 +261,73 @@ const TIER = {
   stop: ["⛔ Stop - unsafe now", "var(--stop)"],
 };
 
+// ---- UI state: status pill (base state + optional "watch" overlay from the server)
+const PILL = { connecting: "Connecting…", listening: "Listening", speaking: "Speaking", ended: "Call ended" };
+let baseState = "connecting", watchState = null, watchTimer = null;
+function renderPill() {
+  let st = baseState, txt = PILL[baseState];
+  if (watchState === "watching") { st = "watching"; txt = "👀 Watching your camera…"; }
+  else if (watchState === "done") { st = "done"; txt = "Got it!"; }
+  const pill = $("pill");
+  if (pill.dataset.state !== st) pill.dataset.state = st;
+  if ($("pillText").textContent !== txt) $("pillText").textContent = txt;
+  $("stage").classList.toggle("watching", watchState === "watching");
+}
+function setBase(s) { if (ended || baseState === s) return; baseState = s; renderPill(); }
+function onWatch(state) {
+  clearTimeout(watchTimer);
+  if (state === "watching") watchState = "watching";
+  else if (state === "done") {
+    watchState = "done";
+    watchTimer = setTimeout(() => { watchState = null; renderPill(); }, 1600);
+  } else watchState = null;  // "idle" (or anything else) clears it
+  renderPill();
+}
+
+function show(id) {
+  ["start", "call", "endScreen"].forEach((x) => { $(x).hidden = x !== id; });
+}
+
 $("startBtn").onclick = start;
-const endedMsg = () => onWhatsApp ? "Call ended. The summary is in your WhatsApp chat." : "Call ended. Thanks for using Jugaad Fixer!";
+const endedMsg = () => onWhatsApp ? "The summary is in your WhatsApp chat." : "Thanks for using Jugaad Fixer!";
 $("endBtn").onclick = () => end(endedMsg());
+$("vClose").onclick = () => { verdictEl.classList.remove("show"); verdictEl.hidden = true; };
+$("againBtn").onclick = () => location.reload();
 $("micBtn").onclick = () => {
   micOn = !micOn;
   stream.getAudioTracks().forEach((t) => (t.enabled = micOn));
-  $("micBtn").classList.toggle("off", !micOn);
+  $("micBtn").setAttribute("aria-pressed", String(!micOn));
+  $("micBtn").setAttribute("aria-label", micOn ? "Mute microphone" : "Unmute microphone");
+  $("micLbl").textContent = micOn ? "Mute" : "Unmute";
 };
 $("flipBtn").onclick = async () => {
+  const prev = facing;
   facing = facing === "environment" ? "user" : "environment";
-  const v = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1280 } } });
-  stream.getVideoTracks().forEach((t) => { stream.removeTrack(t); t.stop(); });
-  stream.addTrack(v.getVideoTracks()[0]);
-  videoEl.srcObject = stream;
-  videoEl.style.transform = facing === "user" ? "scaleX(-1)" : "";
+  try {
+    const v = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1280 } } });
+    stream.getVideoTracks().forEach((t) => { stream.removeTrack(t); t.stop(); });
+    stream.addTrack(v.getVideoTracks()[0]);
+    videoEl.srcObject = stream;
+    videoEl.style.transform = facing === "user" ? "scaleX(-1)" : "";
+  } catch (e) { facing = prev; }
 };
+
+function permissionHelp(e) {
+  const n = (e && e.name) || "";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+    return ["This browser can't start a video call", "Open the link in Safari (iPhone) or Chrome (Android), over a secure https connection.", false];
+  if (n === "NotFoundError" || n === "OverconstrainedError")
+    return ["No camera or microphone found", "Connect a camera and microphone, then try again.", false];
+  if (n === "NotReadableError" || n === "AbortError")
+    return ["Camera or microphone is busy", "Close other apps that use the camera (like another call), then try again.", false];
+  return ["Camera or microphone is blocked", "Allow access using the steps below, then tap the button again.", true];
+}
 
 async function start() {
   $("startBtn").disabled = true;
+  $("permHint").hidden = true;
+  // Create the playback context inside the tap so iOS Safari lets audio play.
+  try { playCtx = new AudioContext({ sampleRate: 24000 }); playCtx.resume && playCtx.resume(); } catch (e) {}
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: facing, width: { ideal: 1280 } },
@@ -132,45 +335,65 @@ async function start() {
     });
   } catch (e) {
     $("startBtn").disabled = false;
-    alert("Please allow camera and microphone access to start the call.");
+    $("startLabel").textContent = "Try again";
+    const [t, m] = permissionHelp(e);
+    $("permTitle").textContent = t;
+    $("permText").textContent = m;
+    $("permHint").hidden = false;
+    $("permHint").scrollIntoView({ block: "nearest" });
+    try { playCtx && playCtx.close(); } catch (e2) {}
     return;
   }
   videoEl.srcObject = stream;
-  playCtx = new AudioContext({ sampleRate: 24000 });
-  $("start").classList.add("hidden");
-  $("controls").classList.remove("hidden");
-  $("sub").textContent = "Connecting…";
+  if (!playCtx) playCtx = new AudioContext({ sampleRate: 24000 });
+  show("call");
+  baseState = "connecting"; renderPill();
+  checkCameras();
   connect();
+}
+
+async function checkCameras() {
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    if (devs.filter((d) => d.kind === "videoinput").length > 1) $("flipBtn").hidden = false;
+  } catch (e) {}
 }
 
 function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/live/${token}`);
   ws.binaryType = "arraybuffer";
-  ws.onmessage = (e) => (typeof e.data === "string" ? onEvent(JSON.parse(e.data)) : playPcm(e.data));
+  ws.onmessage = (e) => {
+    if (typeof e.data !== "string") { playPcm(e.data); return; }
+    let m; try { m = JSON.parse(e.data); } catch (err) { return; }
+    if (m && typeof m === "object") onEvent(m);
+  };
   let opened = false, gotStatus = false;
   ws.addEventListener("message", () => { gotStatus = true; });
   ws.onopen = () => { opened = true; };
-  ws.onclose = () => end(opened && gotStatus ? endedMsg() : "Couldn't connect to the video assistant. Please check your internet and try again.");
+  ws.onclose = () => opened && gotStatus ? end(endedMsg()) : end("Couldn't connect to the video assistant. Please check your internet and try again.", "error");
 }
 
 function onEvent(m) {
   if (m.type === "status" && m.state === "connected") {
     onWhatsApp = !!m.whatsapp;
-    $("dot").className = "dot live";
-    $("sub").textContent = m.item || "Live";
+    setBase("listening");
+    if (m.item) { $("item").textContent = m.item; $("item").hidden = false; }
     startMic();
     frameTimer = setInterval(sendFrame, 1000); // Gemini Live processes ~1 frame/s
   } else if (m.type === "status" && m.state === "error") {
-    end(m.message || "Something went wrong starting the call. Please try again.");
+    end(m.message || "Something went wrong starting the call. Please try again.", "error");
   } else if (m.type === "status" && m.state === "expired") {
-    end("This link has expired. Type 'video' in your Jugaad Fixer chat for a new one, or start a new call from the website.");
+    end("This link has expired. Type 'video' in your Jugaad Fixer chat for a new one, or start a new call from the website.", "expired");
   } else if (m.type === "interrupted") {
     stopPlayback();
   } else if (m.type === "transcript") {
     caption(m.role, m.text);
   } else if (m.type === "verdict") {
     showVerdict(m);
+  } else if (m.type === "watch") {
+    onWatch(m.state);
   }
+  // any other message type is ignored
 }
 
 // ---- mic: capture at device rate, downsample to 16 kHz PCM16, ship as binary
@@ -220,10 +443,10 @@ function playPcm(arrayBuf) {
   node.start(playHead);
   playHead += audio.duration;
   playing.push(node);
-  $("dot").className = "dot speaking";
+  setBase("speaking");
   node.onended = () => {
     playing = playing.filter((n) => n !== node);
-    if (!playing.length) $("dot").className = "dot live";
+    if (!playing.length) setBase("listening");
   };
 }
 function stopPlayback() {
@@ -231,7 +454,8 @@ function stopPlayback() {
   playing = []; playHead = 0;
 }
 
-// ---- captions: merge streaming chunks per speaker, keep the last 3 bubbles
+// ---- captions: merge streaming chunks per speaker, keep the last few bubbles, stay scrolled to the newest
+const wideMq = window.matchMedia("(min-width: 900px), (orientation: landscape) and (min-width: 560px)");
 let lastCap = null, lastRole = null;
 function caption(role, text) {
   if (lastRole !== role || !lastCap) {
@@ -239,15 +463,25 @@ function caption(role, text) {
     lastCap.className = `cap ${role}`;
     capsEl.appendChild(lastCap);
     lastRole = role;
-    while (capsEl.children.length > 3) capsEl.firstChild.remove();
+    const max = wideMq.matches ? 8 : 3;
+    while (capsEl.children.length > max) capsEl.firstChild.remove();
   }
   lastCap.textContent += text;
+  capsEl.scrollTop = capsEl.scrollHeight;
 }
 
 function showVerdict(v) {
-  const [title, color] = TIER[v.tier] || ["Verdict", "var(--muted)"];
-  $("vTitle").textContent = `${title} · risk ${v.risk_score}/10`;
-  $("vBody").textContent = v.fault_label + (v.safety_notes?.length ? " — " + v.safety_notes[0] : "");
+  const [title] = TIER[v.tier] || ["Verdict"];
+  const chip = $("vChip");
+  chip.textContent = title;
+  chip.dataset.tier = TIER[v.tier] ? v.tier : "";
+  $("vTitle").textContent = v.fault_label || "";
+  $("vRisk").textContent = v.risk_score != null ? `Risk ${v.risk_score}/10` : "";
+  const ul = $("vReasons");
+  ul.textContent = "";
+  const notes = Array.isArray(v.safety_notes) ? v.safety_notes.slice(0, 3) : [];
+  for (const n of notes) { const li = document.createElement("li"); li.textContent = n; ul.appendChild(li); }
+  ul.hidden = !notes.length;
   const links = $("vLinks");
   links.innerHTML = "";
   for (const [label, url] of [["🛒 Part on Amazon", v.part_search_url], ["📍 Repair near me", v.service_search_url]]) {
@@ -256,28 +490,40 @@ function showVerdict(v) {
     a.href = url; a.target = "_blank"; a.rel = "noopener"; a.textContent = label;
     links.appendChild(a);
   }
-  verdictEl.style.borderLeftColor = color;
+  verdictEl.hidden = false;
+  verdictEl.classList.remove("show");
+  void verdictEl.offsetWidth;  // restart the slide-up animation
   verdictEl.classList.add("show");
 }
 
 let ended = false;
-function end(msg) {
+function end(msg, kind = "ended") {
   if (ended) return;
   ended = true;
   clearInterval(frameTimer);
+  clearTimeout(watchTimer);
   if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: "end" })); ws.close(); }
   stopPlayback();
   stream?.getTracks().forEach((t) => t.stop());
   micCtx?.close();
-  $("controls").classList.add("hidden");
-  $("dot").className = "dot";
-  $("sub").textContent = "Ended";
-  const s = $("start");
-  s.classList.remove("hidden");
-  s.querySelector("h1").textContent = "📞 Call ended";
-  s.querySelector("p").textContent = msg;
-  s.querySelector("button").classList.add("hidden");
-  s.querySelector("small").classList.add("hidden");
+  baseState = "ended"; watchState = null; renderPill();
+
+  const bad = kind !== "ended";
+  $("endH").textContent = kind === "expired" ? "This link has expired" : kind === "error" ? "Couldn't connect" : "Call ended";
+  $("endMsg").textContent = msg;
+  $("endIcon").classList.toggle("bad", bad);
+  $("endIcon").firstElementChild.firstElementChild.setAttribute("href", bad ? "#i-warn" : "#i-check");
+  $("againBtn").textContent = kind === "error" ? "Try again" : "Start again";
+  $("againBtn").hidden = kind === "expired";
+  $("againBtn").className = kind === "ended" && onWhatsApp ? "btn ghost" : (kind === "error" ? "btn primary" : "btn ghost");
+  show("endScreen");
+  fetch("/api/bot").then((r) => r.json()).then((b) => {
+    if (b && b.wa_link) {
+      const a = $("waBtn");
+      a.href = b.wa_link; a.hidden = false;
+      if (kind === "expired") a.classList.add("primary");
+    }
+  }).catch(() => {});
 }
 </script>
 </body>

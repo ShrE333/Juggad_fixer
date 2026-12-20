@@ -1,8 +1,11 @@
 """Amazon Bedrock: Converse API (vision + text) and Nova Canvas image generation.
 
-boto3 is synchronous, so every call runs in a worker thread. A credentials/access failure opens a
-5-minute circuit breaker so callers fall back to other providers instantly (locally there are no AWS
-credentials and boto's IMDS probing is slow).
+boto3 is synchronous, so every call runs in a worker thread. Circuit breakers are keyed by MODEL id, so
+a broken video model can't disable the text model:
+  * configuration errors (bad/unknown model id, no access, bad credentials) open a 10-minute breaker -
+    they never fix themselves, and retrying only adds latency before the fallback provider;
+  * throttling / quota errors open a 30-second breaker, so a burst doesn't make every call wait on Bedrock.
+Credential-level errors (no/expired/unrecognised credentials) apply to every model, so they use the "*" key.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ import io
 import json
 import logging
 import time
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
 import boto3
@@ -25,14 +29,25 @@ from app.config import get_settings
 
 log = logging.getLogger(__name__)
 
-BREAKER_SECONDS = 300
+CONFIG_BREAKER_S = 600
+THROTTLE_BREAKER_S = 30
+_CONFIG_CODES = {
+    "ValidationException", "ResourceNotFoundException", "AccessDeniedException", "UnrecognizedClientException",
+    "ExpiredTokenException", "ModelNotReadyException",
+}
+_GLOBAL_CODES = {"UnrecognizedClientException", "ExpiredTokenException"}   # credentials: every model is affected
+_THROTTLE_CODES = {"ThrottlingException", "ServiceQuotaExceededException", "TooManyRequestsException"}
+# A ValidationException is usually a bad *request* (oversized photo, odd video) - one user's input must not
+# switch the model off for everyone. Only these phrasings mean the model itself is misconfigured.
+_MODEL_CONFIG_HINTS = ("model identifier", "on-demand throughput", "inference profile", "access to the model",
+                       "don't have access", "not authorized", "model is not", "end of its life", "legacy")
 _MAX_BYTES = 3_500_000
 _MAX_SIDE = 4096
 _FORMATS = {"image/jpeg": "jpeg", "image/jpg": "jpeg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
 _VIDEO_FORMATS = {"video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm",
                   "video/x-matroska": "mkv", "video/3gpp": "three_gp", "video/x-flv": "flv", "video/mpeg": "mpeg"}
 _NEGATIVE = "text, letters, watermark, blurry, distorted hands, gore"
-_breaker_until = 0.0
+_breakers: dict[str, tuple[float, str]] = {}   # model id (or '*') -> (monotonic until, reason)
 
 
 @lru_cache
@@ -41,23 +56,56 @@ def client(service: str, region: str):
     return boto3.client(service, region_name=region, config=cfg)
 
 
-def available() -> bool:
-    return time.monotonic() >= _breaker_until
+def _remaining(model: str) -> float:
+    now = time.monotonic()
+    return max((_breakers.get(k, (0.0, ""))[0] - now for k in ("*", model)), default=0.0)
 
 
-def _trip(e: Exception) -> None:
-    """Open the breaker for errors that won't fix themselves (no creds, no model access)."""
-    global _breaker_until
-    fatal = isinstance(e, NoCredentialsError)
-    if isinstance(e, ClientError):
-        err = e.response.get("Error", {})
-        code, msg = err.get("Code", ""), err.get("Message", "").lower()
-        fatal = code in ("AccessDeniedException", "UnrecognizedClientException", "ExpiredTokenException") or (
-            code == "ValidationException" and ("access" in msg or "not authorized" in msg)
-        )
-    if fatal:
-        _breaker_until = time.monotonic() + BREAKER_SECONDS
-        log.warning("bedrock unavailable for %ss: %s", BREAKER_SECONDS, e)
+def available(model: str | None = None) -> bool:
+    """True when `model` (default: the main model) isn't behind an open breaker."""
+    return _remaining(model or get_settings().bedrock_model) <= 0
+
+
+def reset_breakers() -> None:
+    _breakers.clear()
+
+
+def _trip(model: str, e: Exception) -> None:
+    """Open a breaker for errors that won't fix themselves (config) or need a short breather (throttling)."""
+    code = ""
+    if isinstance(e, NoCredentialsError):
+        code = "NoCredentialsError"
+    elif isinstance(e, ClientError):
+        code = e.response.get("Error", {}).get("Code", "")
+    if code == "ValidationException" and not any(h in str(e).lower() for h in _MODEL_CONFIG_HINTS):
+        return  # a bad request, not a broken model: fall through to the next provider, no breaker
+    if code == "NoCredentialsError" or code in _CONFIG_CODES:
+        seconds = CONFIG_BREAKER_S
+    elif code in _THROTTLE_CODES:
+        seconds = THROTTLE_BREAKER_S
+    else:
+        return
+    key = "*" if code == "NoCredentialsError" or code in _GLOBAL_CODES else model
+    _breakers[key] = (time.monotonic() + seconds, f"{code}: {str(e)[:160]}")
+    log.warning("bedrock %s unavailable for %ss: %s", key if key != "*" else "(all models)", seconds, e)
+
+
+def breaker_state() -> dict:
+    """Diagnostics: every configured model's breaker, plus any tripped one (and the global '*')."""
+    s = get_settings()
+    roles = {s.bedrock_model: "main", s.bedrock_fast_model: "fast"}
+    if s.bedrock_video_model:
+        roles[s.bedrock_video_model] = "video"
+    now, wall = time.monotonic(), datetime.now(timezone.utc)
+    out: dict = {}
+    for model in dict.fromkeys([*roles, *_breakers]):
+        left = max(_breakers.get(model, (0.0, ""))[0] - now, 0.0)
+        info: dict = {"open": left > 0, "role": roles.get(model, "-")}
+        if left > 0:
+            info.update(reason=_breakers[model][1], seconds_left=round(left),
+                        until=(wall + timedelta(seconds=left)).isoformat(timespec="seconds"))
+        out[model] = info
+    return out
 
 
 def _prepare_image(data: bytes, mime: str) -> tuple[bytes, str]:
@@ -100,19 +148,29 @@ def _request(system: str, prompt: str, images, temperature: float, fast: bool, s
     }
 
 
-async def _converse(req: dict) -> str:
-    if not available():
-        raise RuntimeError("bedrock circuit breaker open")
+async def _converse(req: dict, probe: bool = False) -> str:
+    """One Converse call. `probe=True` (the /api/diag/ai self-test) ignores and never trips breakers."""
+    model = req["modelId"]
+    if not probe and _remaining(model) > 0:
+        raise RuntimeError(f"bedrock circuit breaker open for {model}: {(_breakers.get(model) or _breakers['*'])[1]}")
     try:
         c = client("bedrock-runtime", get_settings().bedrock_region_name)
         resp = await asyncio.to_thread(lambda: c.converse(**req))
     except (BotoCoreError, ClientError) as e:
-        _trip(e)
+        if not probe:
+            _trip(model, e)
         raise
     for block in resp["output"]["message"]["content"]:
         if "text" in block:
             return block["text"]
     raise RuntimeError("bedrock returned no text")
+
+
+async def ping(model: str) -> str:
+    """Tiny real call to `model` for the self-test (text-only, so it works for video models too)."""
+    req = {"modelId": model, "messages": [{"role": "user", "content": [{"text": "Reply with the word: ok"}]}],
+           "inferenceConfig": {"temperature": 0.0, "maxTokens": 16}}
+    return await _converse(req, probe=True)
 
 
 async def converse_json(

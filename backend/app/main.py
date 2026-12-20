@@ -8,6 +8,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
+from app import diagnostics
+from app.ai import llm
 from app.channels import site, waha
 from app.config import get_settings
 from app.live import session as live
@@ -79,7 +81,13 @@ async def diag(secret: str = "") -> dict:
     except Exception as e:
         bedrock_info["available"] = False
         bedrock_info["error"] = str(e)[:200]
+    try:
+        bedrock_info["breaker"] = bedrock.breaker_state()
+    except Exception as e:
+        bedrock_info["breaker_error"] = str(e)[:200]
     out["bedrock"] = bedrock_info
+    out["breakers"] = {"bedrock": bedrock_info.get("breaker", {}), **llm.cooldown_state()}
+    out["recent_errors"] = diagnostics.recent()
     try:
         out["gemini"] = {
             "live_model_configured": s.gemini_live_model, "live_model_used": await gemini.live_model(),
@@ -103,6 +111,17 @@ async def diag(secret: str = "") -> dict:
     except Exception as e:
         out["waha"] = {"url": s.waha_url, "error": str(e)[:300]}
     return out
+
+
+@app.get("/api/diag/ai")
+async def diag_ai(secret: str = "") -> dict:
+    """One tiny real call to every configured AI provider/model (20 s timeout each, in parallel).
+
+    Shows the real failure reason in one click. Never trips the circuit breakers or cooldowns.
+    """
+    _admin(secret)
+    results = await llm.selftest()
+    return {"ok": all(r["ok"] for r in results), "results": results}
 
 
 @app.post("/api/admin/sync")

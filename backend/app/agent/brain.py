@@ -14,7 +14,7 @@ import time
 from collections import defaultdict
 from typing import Awaitable, Callable
 
-from app import guide
+from app import diagnostics, guide
 from app.agent import prompts, triage, warranty
 from app.agent.case import Case, DeviceInfo, Hypothesis, Stage
 from app.agent.followups import Followups
@@ -185,9 +185,9 @@ class Agent:
         rec.weight_kg, rec.est_cost_lo = d.weight_kg, (est[0] if est else None)
         rec.outcome, rec.outcome_at, rec.saved_inr, rec.guide_key = "", 0.0, 0, ""  # a new verdict reopens the repair
         profile.upsert(rec)
-        await self.impact.update(before, rec, new_user=not profile.counted_user)
+        await self._optional("impact.update", self.impact.update(before, rec, new_user=not profile.counted_user))
         profile.counted_user = True
-        await self.followups.on_verdict(profile, rec)
+        await self._optional("followups.on_verdict", self.followups.on_verdict(profile, rec))
 
     @staticmethod
     def _saved_inr(rec: RepairRecord) -> int:
@@ -202,9 +202,9 @@ class Agent:
         before = rec.model_copy()
         rec.outcome, rec.outcome_at = outcome, time.time()
         rec.saved_inr = self._saved_inr(rec) if outcome == "fixed" and rec.tier in DIY_TIERS else 0
-        await self.impact.update(before, rec)
+        await self._optional("impact.update", self.impact.update(before, rec))
         if outcome == "still_broken":
-            await self.followups.cancel(profile.chat_id, rec.id)  # the new verdict schedules fresh ones
+            await self._optional("followups.cancel", self.followups.cancel(profile.chat_id, rec.id))  # the new verdict schedules fresh ones
         return rec
 
     @staticmethod
@@ -223,7 +223,7 @@ class Agent:
         else:
             msg = "Okay, no more reminders. Type *jugaad* anytime if you need me."
             for r in profile.repairs:
-                await self.followups.cancel(profile.chat_id, r.id)
+                await self._optional("followups.cancel", self.followups.cancel(profile.chat_id, r.id))
         return [await self.localize(msg, lang)]
 
     async def _followup_reply(
@@ -322,7 +322,7 @@ class Agent:
         self, case: Case, text: str, image: tuple[bytes, str] | None, video: tuple[bytes, str] | None = None,
         profile: UserProfile | None = None,
     ) -> list[str]:
-        memory = profile_context(profile) if profile else ""
+        memory = _memory_context(profile)
         out = await llm.generate_json(
             prompts.diagnose_system(case.device.kb_device),
             prompts.diagnose_prompt(case.summary(), self._history(case), text, bool(image), bool(video), memory),
@@ -391,7 +391,7 @@ class Agent:
         if fault and fault.steps and case.language.startswith("en"):
             return list(fault.steps)
         v = case.verdict or {}
-        passages = await rag.retrieve(rag.query_for(case))  # [] when no Knowledge Base is configured
+        passages = await self._optional("rag.retrieve", rag.retrieve(rag.query_for(case)), [])  # [] when no Knowledge Base
         manuals = (
             "\nRepair manual excerpts (follow them where they match THIS item and fault, but never go deeper "
             f"than access depth '{case.fault_attrs.get('access') or 'external'}' - skip deeper steps):\n"
@@ -422,7 +422,7 @@ class Agent:
         self, case: Case, text: str, image: tuple[bytes, str] | None, video: tuple[bytes, str] | None = None,
         profile: UserProfile | None = None,
     ) -> list[str]:
-        memory = profile_context(profile) if profile else ""
+        memory = _memory_context(profile)
         out = await llm.generate_json(
             prompts.GUIDE_SYSTEM,
             (f"What you remember about this user: {memory}\n\n" if memory else "")
@@ -463,6 +463,16 @@ class Agent:
         self._guide_wanted.add(case.chat_id)
         return [await self.localize("📄 Making your illustrated repair guide - about a minute...", case)]
 
+    @staticmethod
+    async def _optional(what: str, coro, default=None):
+        """Optional work (memory, RAG, warranty, impact, follow-ups) must never fail the reply."""
+        try:
+            return await coro
+        except Exception as e:
+            log.exception("optional step %s failed", what)
+            diagnostics.record(f"brain:{what}", e)
+            return default
+
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
         self._tasks.add(task)
@@ -497,8 +507,9 @@ class Agent:
                 if (rec := profile.find(case.case_id)) and case.guide_key:
                     rec.guide_key = case.guide_key
                     await self.store.save_profile(profile)
-        except Exception:
+        except Exception as e:
             log.exception("guide build failed for %s", chat_id)
+            diagnostics.record("guide:build", e)
             async with self.lock(chat_id):
                 case = await self.store.get_case(chat_id)
                 if case.guide_status == "building":
@@ -579,7 +590,7 @@ class Agent:
                 return
             case.warranty_lookup_started = True
             await self.store.save_case(case)
-        info = await warranty.lookup(case)
+        info = await self._optional("warranty.lookup", warranty.lookup(case))
         if not info:
             return
         async with self.lock(chat_id):
@@ -591,6 +602,18 @@ class Agent:
 
 
 # ----------------------------------------------------------------- helpers
+def _memory_context(profile: UserProfile | None) -> str:
+    """The "what I remember about this user" prompt line; empty on any failure."""
+    if not profile:
+        return ""
+    try:
+        return profile_context(profile)
+    except Exception as e:
+        log.exception("profile_context failed")
+        diagnostics.record("brain:profile_context", e)
+        return ""
+
+
 def _video_kw(video: tuple[bytes, str] | None) -> dict:
     """Only pass video= when there is one, so 3-arg llm.generate_json stand-ins keep working."""
     return {"video": video} if video else {}
