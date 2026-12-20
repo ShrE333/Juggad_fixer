@@ -213,6 +213,10 @@ flowchart LR
   API -- reply in voice --> PO[Amazon Polly]
   API -- photo + text turns --> BR[Amazon Bedrock<br/>Nova Pro / Lite]
   API --> TG{{Triage engine<br/>deterministic}}
+  TG --> CD{{Cedar safety policies<br/>veto only}}
+  API -. STRANDS_ENABLED .-> SA[Strands agent<br/>Groq + tools]
+  SA -- chooses action --> TG
+  LS[LocalStack<br/>dev only] -. emulates .- DB
   API -- step images --> NC[Nova Canvas]
   API --> PDF[Illustrated PDF guide]
   PDF -- sendFile --> WAHA
@@ -243,6 +247,9 @@ flowchart LR
 | Photos, PDF guides | S3 (presigned links) |
 | Hosting | EC2 ap-south-1 (Easypanel: API + WAHA) |
 | Live video call | Gemini Live (needs `GEMINI_API_KEY`) |
+| Safety policies | AWS Cedar (`repair_safety.cedar`, veto-only) |
+| Conversation agent (optional) | AWS Strands Agents on Groq |
+| Local AWS emulation (dev) | LocalStack (DynamoDB, S3, SQS) |
 | Optional fallbacks | Sarvam (voice), Groq / Gemini (LLM) |
 
 ### Low-latency choices
@@ -266,6 +273,33 @@ Inside a session, a sticker, document or location gets a short hint to send a ph
 
 ### Redis (optional, recommended)
 `REDIS_URL` holds live sessions (`jf:sess:*`, auto-expiring), webhook de-dup (`jf:seen:*`), the flood guard (`jf:flood:*`) and a 30-day translation cache (`jf:l10n:*`) that saves free-tier AI quota. On Easypanel: add a **Redis** service in the same project and set `REDIS_URL=redis://default:<password>@<redis-service-name>:6379`. Without it (or if Redis is down) the app uses in-memory state; sessions then reset on restart, but cases and memory live in DynamoDB either way. `/api/diag` shows `redis.connected` and `active_sessions`.
+
+## Local development with LocalStack
+
+Run the API against emulated DynamoDB, S3 and SQS, with no AWS account:
+
+```bash
+cp .env.example backend/.env
+docker compose -f docker-compose.localstack.yml up --build
+```
+
+This starts `localstack` (port 4566), `redis` and `fixer` (http://localhost:8000). On startup `localstack/init/ready.d/10-jugaad.sh` (idempotent; keep LF line endings and `chmod +x`) creates the DynamoDB table `jugaad_fixer` (`pk` String, on-demand, TTL `ttl`), the S3 bucket `jugaad-fixer` (ap-southeast-2) and the SQS queue `jugaad-followups`. The `fixer` service points boto3 at LocalStack via `AWS_ENDPOINT_URL` and sets `BEDROCK_ENABLED=false`.
+
+Integration tests (skipped automatically when LocalStack is not reachable):
+
+```bash
+cd backend && pytest -m localstack      # LOCALSTACK_ENDPOINT defaults to http://localhost:4566
+```
+
+Notes: newer LocalStack images may need a free account token, so set `LOCALSTACK_AUTH_TOKEN` in your shell if the container refuses to start. Transcribe, Polly and Bedrock are not emulated; the free ladders (Groq, Gemini, ...) cover them locally.
+
+## Safety policies (Cedar)
+
+The safety rules are also written as AWS Cedar policies in `backend/app/policies/repair_safety.cedar`. They can only veto a home repair (stricter, never riskier). Each policy carries a plain-English reason and an escalation: stop, expert or warranty. `GET /api/policies` lists them, and `POLICY_ENABLED` toggles them.
+
+## Strands Agents
+
+With `STRANDS_ENABLED=true`, free-text conversation turns are handled by an AWS Strands agent running on Groq (OpenAI-compatible) with tools: read the case, search manuals, and choose an action (new info, still broken, steps, PDF, video, new problem, end). The deterministic graph executes the chosen action, and triage + Cedar still make every safety decision. Any Strands or model failure falls back to the built-in graph. Settings: `STRANDS_LADDER`, `STRANDS_MAX_TOOL_CALLS`, `STRANDS_TIMEOUT_S`. Enable it after a few test chats.
 
 ## Run locally
 

@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 from app import diagnostics
-from app.agent import choices
+from app.agent import choices, policy
 from app.ai import llm, voice
 from app.channels import site, waha
 from app.config import get_settings
@@ -57,6 +57,12 @@ async def impact() -> dict:
     return _impact_cache[1]
 
 
+@app.get("/api/policies")
+async def policies() -> dict:
+    """The Cedar safety policies that can veto a home-repair verdict. Public and read-only, for transparency."""
+    return {"status": policy.status(), "policies": policy.policy_summary()}
+
+
 @app.get("/api/diag")
 async def diag(secret: str = "") -> dict:
     """One-glance health check of everything the app depends on. Needs ?secret=WEBHOOK_SECRET."""
@@ -73,6 +79,7 @@ async def diag(secret: str = "") -> dict:
         "voice_provider": s.voice_provider,
         "ladders": {**llm.ladders_state(), **voice.ladders_state()},
         "redis": await agent.sessions.diag(),
+        "policies": policy.status(),
     }
     bedrock_info: dict = {
         "region": s.bedrock_region_name, "model": s.bedrock_model, "fast_model": s.bedrock_fast_model,
@@ -92,6 +99,7 @@ async def diag(secret: str = "") -> dict:
     out["bedrock"] = bedrock_info
     out["breakers"] = {"bedrock": bedrock_info.get("breaker", {}), **llm.cooldown_state()}
     out["recent_errors"] = diagnostics.recent()
+    out["extras"] = diagnostics.collect_status()   # e.g. Strands Agents: enabled, providers, last error
     try:
         out["gemini"] = {
             "live_model_configured": s.gemini_live_model, "live_model_used": await gemini.live_model(),

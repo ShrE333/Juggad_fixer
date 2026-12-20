@@ -142,6 +142,7 @@ class Verdict:
     service_search_url: str | None
     curated_steps: list[str]
     from_playbook: bool
+    policies: list[str] = field(default_factory=list)  # ids of Cedar safety policies that vetoed a DIY verdict
 
     @property
     def is_diy(self) -> bool:
@@ -161,6 +162,7 @@ class Verdict:
             "part_search_url": self.part_search_url,
             "service_search_url": self.service_search_url,
             "has_curated_steps": bool(self.curated_steps),
+            "policies": self.policies,
         }
 
 
@@ -279,7 +281,7 @@ def evaluate(inp: TriageInput) -> Verdict:
     if part_query and tier in (Tier.DIY, Tier.DIY_CAREFUL):
         part_url = amazon_search_url(f"{inp.brand + ' ' if inp.brand else ''}{part_query}")
 
-    return Verdict(
+    verdict = Verdict(
         tier=tier,
         item=inp.item,
         fault_key=fault.key if fault else None,
@@ -295,3 +297,8 @@ def evaluate(inp: TriageInput) -> Verdict:
         curated_steps=list(fault.steps) if fault and tier in (Tier.DIY, Tier.DIY_CAREFUL) else [],
         from_playbook=fault is not None,
     )
+
+    # 8. Declarative Cedar safety policies get the last word - they can only make this stricter.
+    from app.agent import policy  # lazy: policy imports this module's types
+
+    return policy.review(inp, verdict)

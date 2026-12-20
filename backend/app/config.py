@@ -120,6 +120,16 @@ class Settings(BaseSettings):
     live_watch_max_seconds: float = 20.0
     # A conversation that has been silent this long starts fresh on the next message.
     active_timeout_minutes: int = 120      # legacy; sessions now use session_timeout_minutes
+    # ---- Safety policies (Cedar) ---------------------------------------------------
+    # Auditable Cedar policies that can only VETO a home-repair verdict (stricter, never riskier).
+    policy_enabled: bool = True
+    # ---- Strands Agents (AWS open-source agent SDK) for free-text conversation turns ----
+    # Tools wrap our deterministic triage/graph actions; any failure falls back to the built-in graph.
+    strands_enabled: bool = False
+    strands_ladder: str = "groq,gemini"    # tool-calling models only (Gemma can't call tools)
+    strands_max_tool_calls: int = 4
+    strands_timeout_s: float = 25.0
+
     # WhatsApp polls as tap-to-choose menus (WAHA sendPoll + poll.vote). False = numbered text options.
     use_polls: bool = True
 

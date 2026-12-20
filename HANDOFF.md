@@ -116,6 +116,11 @@ On a home-fix verdict (🟢 / 🟡), the bot builds a PDF in the background (~30
 - **Memory:** a per-user profile in DynamoDB keeps past repairs (item, fault, verdict, outcome). Returning users get "Welcome back! Last time we fixed your table fan", and the diagnosis knows their history. Typing *jugaad* anytime opens a conversation.
 - **Impact:** public `GET /api/impact` returns repairs, fixed, fix rate, estimated ₹ saved (`TECHNICIAN_VISIT_INR` minus part cost for fixed DIY repairs), estimated kg of e-waste avoided, users, verdicts by tier and dangerous situations stopped. The website shows it as a live section under the hero (hidden until the endpoint answers).
 
+### 8. Cedar policies, Strands Agents, LocalStack
+- **Cedar:** the safety rules are mirrored as Cedar policies (`backend/app/policies/repair_safety.cedar`). They can only veto (never make a repair riskier), with a plain-English reason and an escalation (stop / expert / warranty). `GET /api/policies` lists them; `POLICY_ENABLED` toggles.
+- **Strands:** `STRANDS_ENABLED=true` lets an AWS Strands agent (Groq, tools: read case, search manuals, choose action) pick the action for free-text turns. The deterministic graph executes it; triage + Cedar still decide safety; any failure falls back to the built-in graph. Settings: `STRANDS_LADDER`, `STRANDS_MAX_TOOL_CALLS`, `STRANDS_TIMEOUT_S`. Default is off.
+- **LocalStack (optional, dev only):** `docker compose -f docker-compose.localstack.yml up --build`; `pytest -m localstack` runs the store integration tests (skipped when unreachable). See README.
+
 ## Deploy checklist
 
 1. **AWS console** (skip the Bedrock/Knowledge Base items on the Free plan; see "Running on free plans")
@@ -142,6 +147,11 @@ On a home-fix verdict (🟢 / 🟡), the bot builds a PDF in the background (~30
    These are gone: `WAHA_MULTI_SESSION`, `MAX_SESSIONS`.
 4. **Rebuild the image.** The Dockerfile now installs Pango + `fonts-noto-core` for the PDF, so the image is about 150 MB bigger.
 5. **Webhook:** it attaches itself within 60 s. To force it, call `POST /api/admin/sync?secret=<WEBHOOK_SECRET>`.
+
+## Optional checks
+- [ ] Open `/api/policies` and confirm the Cedar policies are listed.
+- [ ] Try `STRANDS_ENABLED=true` via `/dev/chat` or WhatsApp for a few chats, then keep it or revert to `false`.
+- [ ] LocalStack is optional (local development only).
 
 ## Verify after deploy
 1. **Health check:** `GET /api/diag?secret=<WEBHOOK_SECRET>`. Expect Bedrock `available: true`, storage `dynamodb`, the WAHA session `WORKING` and `webhook_ok: true`.

@@ -39,3 +39,21 @@ def recent() -> list[dict]:
 
 def clear() -> None:
     _errors.clear()
+
+
+# Optional components report their own status in /api/diag, imported lazily ("module:function").
+STATUS_PROVIDERS = {"strands": "app.agent.strands_agent:status"}
+
+
+def collect_status() -> dict:
+    """{name: status dict} from STATUS_PROVIDERS; a failing provider shows its error, never breaks /api/diag."""
+    import importlib
+
+    out: dict = {}
+    for name, path in STATUS_PROVIDERS.items():
+        try:
+            mod, fn = path.split(":")
+            out[name] = getattr(importlib.import_module(mod), fn)()
+        except Exception as e:
+            out[name] = {"error": scrub(f"{type(e).__name__}: {e}")[:200]}
+    return out

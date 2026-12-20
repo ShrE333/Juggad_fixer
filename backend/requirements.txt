@@ -15,3 +15,7 @@ pillow>=11
 tzdata
 # Optional session/cache store (REDIS_URL)
 redis>=5
+# Safety policies as code (AWS Cedar)
+cedarpy>=4.12
+# AWS Strands Agents (OpenAI-compatible provider -> Groq)
+strands-agents[openai]>=1.70

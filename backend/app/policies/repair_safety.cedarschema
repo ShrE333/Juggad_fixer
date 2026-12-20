@@ -1,0 +1,28 @@
+// Schema for the home-repair safety policies (repair_safety.cedar).
+entity User;
+entity Item;
+
+action RepairAtHome appliesTo {
+  principal: [User],
+  resource: [Item],
+  context: {
+    // Verdict tier that triage proposed (diy | diy_careful).
+    tier: String,
+    // Repair depth 0..4 (0 = nothing opened ... 4 = sealed systems / board level).
+    access_depth: Long,
+    // Skill the repair needs: 0 none, 1 basic, 2 intermediate, 4 specialist.
+    skill_level: Long,
+    // Energy sources involved, e.g. "mains_electricity", "lithium_battery".
+    energy: Set<String>,
+    // Live hazards observed now, e.g. "sparks", "gas_smell".
+    hazards: Set<String>,
+    // Special tools needed: lowercase names plus tags "soldering", "welding", "gauge".
+    special_tools: Set<String>,
+    // Would a bad repair injure someone? (ladder, helmet, brakes, chair)
+    safety_critical: Bool,
+    // Product is under warranty (false when unknown).
+    under_warranty: Bool,
+    // novice | some | experienced
+    user_skill: String
+  }
+};

@@ -36,6 +36,7 @@ from app.agent.case import Case, Hypothesis, Stage
 from app.agent.choices import Reply
 from app.agent.triage import ACCESS, HAZARDS, Tier, Verdict
 from app.ai import llm
+from app.config import get_settings
 
 log = logging.getLogger(__name__)
 
@@ -198,6 +199,11 @@ class ConversationGraph:
     async def understand(self, case: Case, text: str, profile=None) -> Understanding:
         from app.agent.brain import _memory_context  # lazy: brain imports this module
 
+        if get_settings().strands_enabled:  # optional AWS Strands tool-calling agent; None = use the JSON call below
+            from app.agent import strands_agent  # lazy: Strands is never imported when disabled
+
+            if u := await strands_agent.understand(case, text, profile, self._history(case), pending_question(case)):
+                return u
         out = await llm.generate_json(
             prompts.UNDERSTAND_SYSTEM,
             prompts.understand_prompt(case.summary(), self._history(case), case.stage.value, pending_question(case), text,

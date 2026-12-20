@@ -1,0 +1,44 @@
+# Local AWS emulation: LocalStack (DynamoDB, S3, SQS) + Redis + the API.
+#   docker compose -f docker-compose.localstack.yml up --build
+# Needs backend/.env (copy ../.env.example); the values below override it.
+services:
+  localstack:
+    # Pinned to a 4.x series. If your Docker pull fails, use `localstack/localstack:latest`.
+    image: localstack/localstack:4.4
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: dynamodb,s3,sqs
+      # Newer LocalStack images may need a (free) account auth token: https://app.localstack.cloud
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:-}
+    volumes:
+      # Init hooks run once LocalStack is ready: creates table, bucket and queue.
+      - ./localstack/init/ready.d:/etc/localstack/init/ready.d
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:4566/_localstack/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "60", "1", "--appendonly", "no"]
+  fixer:
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      # boto3/botocore >= 1.31 honour AWS_ENDPOINT_URL for every client (DynamoDB, S3, SQS).
+      AWS_ENDPOINT_URL: http://localstack:4566
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: ap-southeast-2
+      DYNAMODB_TABLE: jugaad_fixer
+      S3_BUCKET: jugaad-fixer
+      REDIS_URL: redis://redis:6379/0
+      BEDROCK_ENABLED: "false"
+    depends_on:
+      localstack:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "8000:8000"
