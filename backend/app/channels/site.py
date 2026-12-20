@@ -17,6 +17,6 @@ async def bot() -> dict:
     number = await bot_number()
     return {
         "number": number,
-        "wa_link": f"https://wa.me/{number}?text=Hi" if number else None,
+        "wa_link": f"https://wa.me/{number}?text=jugaad" if number else None,
         "status": status,
     }
