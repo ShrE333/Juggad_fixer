@@ -18,6 +18,7 @@ from typing import Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 from app.agent.case import Case
+from app.agent.choices import Choice, Option
 from app.agent.memory import DIY_TIERS, RepairRecord, UserProfile
 from app.config import get_settings
 
@@ -232,8 +233,21 @@ def make_scheduler(store):
 
 
 # ------------------------------------------------------------------ copy
-def followup_text(day: int, rec: RepairRecord, name: str, last_day: bool) -> tuple[str, bool]:
-    """(message, expects a 1/2/3 reply). Copy differs for DIY vs expert/warranty verdicts."""
+# What a tapped poll option (or typed word) means as a follow-up answer: the old 1 / 2 / 3.
+FOLLOWUP_ANSWERS = {
+    "fixed it": "1", "all good": "1",
+    "still broken": "2", "problem again": "2", "not yet": "2",
+    "need help": "3",
+}
+
+
+def followup_answer(t: str) -> str | None:
+    """"1" / "2" / "3" for a typed number or a follow-up poll command; None for anything else."""
+    return t if t in ("1", "2", "3") else FOLLOWUP_ANSWERS.get(t)
+
+
+def followup_text(day: int, rec: RepairRecord, name: str, last_day: bool) -> tuple[str, Choice | None]:
+    """(message, the tap-to-answer Choice or None). Copy differs for DIY vs expert/warranty verdicts."""
     item, diy = rec.item or "item", rec.tier in DIY_TIERS
     hi = f"👋 Hi{' ' + name if name else ''}!"
     done = rec.outcome in ("fixed", "technician")
@@ -241,17 +255,21 @@ def followup_text(day: int, rec: RepairRecord, name: str, last_day: bool) -> tup
         what = f"we fixed your *{item}*" if diy else f"your *{item}* was looked at"
         return (f"One week since {what} 🛠️ Hope it's still going strong!\n"
                 "If anything else breaks - phone, fan, chair, anything - just type *jugaad* and send a photo. "
-                f"I'll remember your {item}."), False
+                f"I'll remember your {item}."), None
+    need = Option("Need help", "need help")
     if not diy:
-        return f"{hi} Did you get your *{item}* checked?\n1️⃣ Yes, it's fixed\n2️⃣ Not yet\n3️⃣ Need help\n{STOP_HINT}", True
+        return (f"{hi} Checking in about your *{item}*.\n{STOP_HINT}",
+                Choice("Did you get it checked?", [Option("Yes, it's fixed", "fixed it"), Option("Not yet", "not yet"), need]))
     if day <= 1 or last_day:  # first check-in, or the last one when we never heard back
-        return f"{hi} How did the *{item}* repair go?\n1️⃣ Fixed it 🎉\n2️⃣ Still broken\n3️⃣ Need help\n{STOP_HINT}", True
-    return f"{hi} Is your *{item}* still working well?\n1️⃣ All good\n2️⃣ Problem again\n3️⃣ Need help\n{STOP_HINT}", True
+        return (f"{hi} Checking in about your *{item}* repair.\n{STOP_HINT}",
+                Choice("How did the repair go?", [Option("Fixed it 🎉", "fixed it"), Option("Still broken", "still broken"), need]))
+    return (f"{hi} Checking in about your *{item}* again.\n{STOP_HINT}",
+            Choice("Is it still working well?", [Option("All good", "all good"), Option("Problem again", "problem again"), need]))
 
 
 # ------------------------------------------------------------------ service
 class Followups:
-    """Glue between the brain (profiles, cases, notify) and a scheduler."""
+    """Glue between the brain (profiles, cases, notify) and a scheduler. Check-ins are a text plus a tap-to-answer Choice."""
 
     def __init__(self, agent) -> None:
         self.agent = agent
@@ -307,10 +325,12 @@ class Followups:
                 later = shift_into_window(now + POSTPONE_S, get_tz(s.timezone), parse_window(s.followup_window))
                 await self.scheduler.schedule(chat_id, repair_id, day, later, rec.verdict_at)
                 return
-            text, numbered = followup_text(day, rec, profile.name, last_day)
+            text, choice = followup_text(day, rec, profile.name, last_day)
             lang = Case(chat_id=chat_id, language=profile.language or "en-IN")
             await agent.notify(chat_id, await agent.localize(text, lang))
-            profile.pending_followup = {"repair_id": repair_id, "day": day, "sent_at": now} if numbered else None
+            if choice:
+                await agent.notify(chat_id, await agent.localize_choice(choice, lang))
+            profile.pending_followup = {"repair_id": repair_id, "day": day, "sent_at": now} if choice else None
             await agent.store.save_profile(profile)
 
     async def run(self) -> None:

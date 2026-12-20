@@ -61,7 +61,15 @@ class Settings(BaseSettings):
     # ---- Illustrated PDF repair guide ---------------------------------------------
     guide_enabled: bool = True
     guide_images: bool = True              # AI step illustrations
-    image_ladder: str = "bedrock,pollinations"   # pollinations gets the TEXT prompt only, never photos
+    # Step illustrations, tried in order; unconfigured entries are skipped.
+    # gemini-image = Nano Banana (needs a PAID Gemini key: no free API tier), cloudflare = Workers AI FLUX (free daily
+    # allowance with a free account), pollinations = keyless free tier (1 image / 45 s -> cover only). Text prompts only
+    # leave the server for cloudflare/pollinations; only gemini-image/bedrock may receive the user's photo.
+    image_ladder: str = "bedrock,gemini-image,cloudflare,pollinations"
+    gemini_image_model: str = ""           # e.g. a Nano Banana model id; empty = skip
+    cf_account_id: str = ""                # Cloudflare Workers AI (free): account id
+    cf_api_token: str = ""                 # API token with "Workers AI" permission
+    cf_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
     pollinations_api_key: str = ""         # optional; without it the free tier allows ~1 image/45 s -> cover image only
     guide_max_steps: int = 7
 
@@ -80,7 +88,7 @@ class Settings(BaseSettings):
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_model: str = "openai/gpt-oss-120b"
     groq_search_model: str = ""            # web-search model for warranty lookup; empty = skip (groq/compound now 404s)
-    groq_vision_model: str = "meta-llama/llama-4-scout-17b-16e-instruct"   # image input; empty = skip
+    groq_vision_model: str = "qwen/qwen3.8-27b"   # image input (Llama 4 Scout was retired in 2026); empty = skip
     groq_stt_model: str = "whisper-large-v3-turbo"                          # free voice-note transcription
 
     # Sarvam - optional voice fallback (broader Indian-language TTS than Polly).
@@ -112,6 +120,9 @@ class Settings(BaseSettings):
     live_watch_max_seconds: float = 20.0
     # A conversation that has been silent this long starts fresh on the next message.
     active_timeout_minutes: int = 120      # legacy; sessions now use session_timeout_minutes
+    # WhatsApp polls as tap-to-choose menus (WAHA sendPoll + poll.vote). False = numbered text options.
+    use_polls: bool = True
+
     # ---- Sessions (strict wake word) ----------------------------------------------
     # Nobody gets ANY response (no reply, no blue ticks, no typing) until they type the wake word.
     session_timeout_minutes: int = 15      # an active session ends after this much silence

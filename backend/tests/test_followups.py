@@ -7,11 +7,22 @@ from datetime import datetime
 
 from app.agent import followups as fu
 from app.agent.case import Stage
+from app.agent.choices import Choice
 from app.agent.memory import RepairRecord
 from test_conversation import CONFIDENT, EXPERT, KEY, make, run
 
 IST = fu.get_tz("Asia/Kolkata")
 IMG = (b"img", "image/jpeg")
+
+
+SMALLTALK = {"intent": "smalltalk", "reply": "Anytime!", "is_informative": False, "new_symptoms": [], "hazards": []}
+
+
+def check_in(agent) -> tuple[str, Choice]:
+    """The last follow-up we sent: its text and the tap-to-answer menu right after it."""
+    *_, (_, text), (_, menu) = agent.notes
+    assert isinstance(menu, Choice) and isinstance(text, str)
+    return text, menu
 
 
 def ist(y, mo, d, h, mi=0) -> float:
@@ -71,6 +82,7 @@ async def idle(agent):
 
 async def send_followup(agent, case, day=1):
     await idle(agent)
+    await agent.sessions.end(KEY, "test")  # days later: the chat session is long over, the tap alone must be accepted
     await agent.followups.handle_due(KEY, case.case_id, day, case.verdict_at)
 
 
@@ -114,8 +126,10 @@ def test_run_once_fires_due_and_sends_day1(monkeypatch):
         sched = agent.followups.scheduler
         assert await sched.run_once(agent.followups.handle_due, now=time.time()) == 0
         assert await sched.run_once(agent.followups.handle_due, now=time.time() + 2 * 86400) == 1
-        chat, text = agent.notes[-1]
-        assert chat == KEY and "How did the *wooden dining chair* repair go?" in text and "1️⃣ Fixed it 🎉" in text
+        text, menu = check_in(agent)
+        assert agent.notes[-1][0] == KEY and "about your *wooden dining chair* repair" in text
+        assert menu.question == "How did the repair go?"
+        assert [o.command for o in menu.options] == ["fixed it", "still broken", "need help"]
         prof = await agent.store.get_profile(KEY)
         assert prof.pending_followup["repair_id"] == case.case_id and prof.pending_followup["day"] == 1
         assert [i["day"] for i in await pending(agent)] == [3, 7]
@@ -146,7 +160,7 @@ def test_sends_when_case_done_even_if_recent(monkeypatch):
         c.stage = Stage.DONE
         await agent.store.save_case(c)
         await agent.followups.handle_due(KEY, case.case_id, 1, case.verdict_at)
-        assert "How did the" in agent.notes[-1][1]
+        assert "Checking in about your *wooden dining chair*" in check_in(agent)[0]
 
     run(flow())
 
@@ -205,11 +219,17 @@ def test_still_broken_repair_gets_no_more_followups(monkeypatch):
 
 def test_day3_and_expert_copy():
     diy = RepairRecord(id="a", item="table fan", tier="diy")
-    t3, numbered = fu.followup_text(3, diy, "Asha", False)
-    assert "Hi Asha!" in t3 and "Is your *table fan* still working well?" in t3 and "2️⃣ Problem again" in t3 and numbered
+    t3, m3 = fu.followup_text(3, diy, "Asha", False)
+    assert "Hi Asha!" in t3 and "*table fan*" in t3 and "stop reminders" in t3
+    assert m3.question == "Is it still working well?" and [o.command for o in m3.options] == ["all good", "problem again", "need help"]
     ex = RepairRecord(id="b", item="washing machine", tier="expert")
-    t1, _ = fu.followup_text(1, ex, "", False)
-    assert "Did you get your *washing machine* checked?" in t1 and "2️⃣ Not yet" in t1 and "Hi!" in t1
+    t1, m1 = fu.followup_text(1, ex, "", False)
+    assert "Hi!" in t1 and "*washing machine*" in t1
+    assert m1.question == "Did you get it checked?" and [o.command for o in m1.options] == ["fixed it", "not yet", "need help"]
+    # a tapped option and its number mean the same thing
+    assert [fu.followup_answer(c) for c in ("fixed it", "all good", "still broken", "problem again", "not yet", "need help", "2", "x")]         == ["1", "1", "2", "2", "2", "3", "2", None]
+    done = RepairRecord(id="c", item="fan", tier="diy", outcome="fixed")
+    assert fu.followup_text(7, done, "", True)[1] is None
 
 
 # ---------------------------------------------------------------- reply handling
@@ -289,8 +309,8 @@ def test_expert_reply_1_is_technician_fix_and_2_is_not_yet(monkeypatch):
         _, case = await agent.handle_message(KEY, "washer grinds", IMG)
         assert case.verdict["tier"] in ("expert", "warranty")
         await send_followup(agent, case)
-        assert "Did you get your" in agent.notes[-1][1]
-        r, _ = await agent.handle_message(KEY, "2")
+        assert "Checking in about your *washing machine*" in check_in(agent)[0]
+        r, _ = await agent.handle_message(KEY, "not yet")  # a poll tap arrives as its command
         assert "tell them" in r[0]
         assert (await agent.store.get_profile(KEY)).find(case.case_id).outcome == ""
         await send_followup(agent, case)
@@ -302,11 +322,12 @@ def test_expert_reply_1_is_technician_fix_and_2_is_not_yet(monkeypatch):
 
 
 def test_non_number_reply_clears_pending_and_goes_normal(monkeypatch):
-    agent = make(monkeypatch, [CONFIDENT, CONFIDENT])
+    agent = make(monkeypatch, [CONFIDENT, SMALLTALK])
 
     async def flow():
         _, case = await verdict_flow(agent)
         await send_followup(agent, case)
+        await agent.sessions.start(KEY)  # they woke the bot some other way and just said thanks
         await agent.handle_message(KEY, "thanks")
         assert (await agent.store.get_profile(KEY)).pending_followup is None
         await agent.handle_message(KEY, "1")  # no longer a follow-up answer

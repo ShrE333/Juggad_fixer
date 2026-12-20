@@ -7,13 +7,18 @@ Strict gate: a chat without an active session (started by the wake word) is igno
 no blue ticks, no typing indicator, no media download, nothing stored. See Agent.accepts.
 
 Privacy: groups, channels, status and broadcasts are dropped on arrival (logged without numbers
-or message text). Webhook events: "message" (incoming only) and "session.status".
+or message text). Webhook events: "message" (incoming only), "poll.vote" and "session.status".
+
+Polls: a Choice from the brain goes out as a WAHA poll (sendPoll) and is remembered in Redis/memory
+(jf:poll:<poll id> -> chat + label->command). A tap arrives as poll.vote and is run exactly like a typed message
+holding that command. If polls are off or sendPoll fails, the Choice is sent as numbered text.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import logging
 import time
 from urllib.parse import urlparse
@@ -22,6 +27,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 
 from app import diagnostics
+from app.agent.choices import Choice, Reply
 from app.ai import llm
 from app.ai import media as media_tools
 from app.ai import voice
@@ -33,7 +39,9 @@ router = APIRouter()
 _http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
 _voice_tasks: set[asyncio.Task] = set()       # keep refs so voice replies aren't garbage-collected
 FLOOD_LIMIT = 15   # messages per chat per minute
-WEBHOOK_EVENTS = ["message", "session.status"]
+WEBHOOK_EVENTS = ["message", "poll.vote", "session.status"]
+POLL_TTL_S = 7 * 86400
+POLL_MAX_OPTIONS = 12
 USER_SUFFIXES = ("@c.us", "@lid", "@s.whatsapp.net")
 MEDIA_KINDS = ("image", "video", "ptt", "audio", "sticker", "document")
 
@@ -94,6 +102,22 @@ class Waha:
     async def send_text(self, session: str, chat_id: str, text: str) -> None:
         await self._req("POST", "/api/sendText", json={
             "session": session, "chatId": chat_id, "text": text, "linkPreview": False})
+
+    async def send_poll(self, session: str, chat_id: str, choice: Choice) -> str | None:
+        """Send a Choice as a poll. Returns the poll's message id, or None when WAHA refused (caller falls back to text)."""
+        opts = [o for o in choice.options if o.label.strip()][:POLL_MAX_OPTIONS]
+        if len(opts) < 2:
+            return None
+        r = await self._req("POST", "/api/sendPoll", json={
+            "session": session, "chatId": chat_id,
+            "poll": {"name": choice.question[:255], "options": [o.label[:100] for o in opts], "multipleAnswers": False}})
+        if not 200 <= r.status_code < 300:
+            return None
+        try:
+            data = r.json()
+        except ValueError:
+            data = {}
+        return _message_id(data) or "?"
 
     async def send_voice(self, session: str, chat_id: str, ogg_opus: bytes) -> None:
         await self._req("POST", "/api/sendVoice", json={
@@ -194,11 +218,48 @@ async def sync_loop(every_s: int = 60) -> None:
 
 
 # ---------------------------------------------------------------- outgoing (used by brain + live call)
-async def notify(key: str, text: str) -> None:
-    """Send a text into a conversation. Non-WhatsApp keys (web demo, dev) are ignored."""
+async def notify(key: str, message: Reply) -> None:
+    """Send a text (or a Choice menu) into a conversation. Non-WhatsApp keys (web demo, dev) are ignored."""
     parsed = parse_key(key)
     if parsed:
-        await waha.send_text(*parsed, text)
+        await send_reply(*parsed, message)
+
+
+def _message_id(data) -> str:
+    """The id of a sent message from WAHA's response (string, or {_serialized|id})."""
+    if not isinstance(data, dict):
+        return ""
+    mid = data.get("id")
+    if isinstance(mid, dict):
+        mid = mid.get("_serialized") or mid.get("id")
+    return mid if isinstance(mid, str) else ""
+
+
+def _poll_keys(poll_id: str) -> list[str]:
+    """Engines differ in id shape ("true_<chat>_<ID>" vs bare "<ID>"): remember and look up both forms."""
+    short = poll_id.rsplit("_", 1)[-1]
+    return [f"jf:poll:{x}" for x in dict.fromkeys((poll_id, short)) if x]
+
+
+async def send_reply(session: str, chat_id: str, reply: Reply) -> None:
+    """str -> text. Choice -> poll (remembered so the tap maps back to a command), else numbered text."""
+    if not isinstance(reply, Choice):
+        await waha.send_text(session, chat_id, reply)
+        return
+    poll_id = None
+    if get_settings().use_polls:
+        try:
+            poll_id = await waha.send_poll(session, chat_id, reply)
+        except Exception:
+            log.warning("sendPoll failed, sending text instead")
+    if not poll_id:
+        await waha.send_text(session, chat_id, reply.as_text())
+        return
+    opts = [o for o in reply.options if o.label.strip()][:POLL_MAX_OPTIONS]
+    value = {"chat": chat_id, "options": {o.label[:100]: o.command for o in opts}}
+    if poll_id != "?":
+        for k in _poll_keys(poll_id):
+            await _sessions().put_json(k, value, POLL_TTL_S)
 
 
 async def send_file(key: str, data: bytes, filename: str, mime: str, caption: str) -> bool:
@@ -249,6 +310,9 @@ async def waha_webhook(request: Request, background: BackgroundTasks, secret: st
     if kind == "session.status":
         log.info("WAHA session %s is %s", session, payload.get("status"))
         return {"ok": True}
+    if kind == "poll.vote":
+        await _poll_vote(payload, session, background)
+        return {"ok": True}
     if kind not in ("message", "message.any") or payload.get("fromMe"):
         return {"ok": True}
 
@@ -266,9 +330,39 @@ async def waha_webhook(request: Request, background: BackgroundTasks, secret: st
     return {"ok": True}
 
 
-async def _say(session: str, chat_id: str, text: str) -> None:
+async def _poll_vote(payload: dict, session: str, background: BackgroundTasks) -> None:
+    """A tap on one of our polls = the user typing that option's command."""
+    vote, poll = payload.get("vote") or {}, payload.get("poll") or {}
+    poll_id = poll.get("id") if isinstance(poll.get("id"), str) else ""
+    labels = [x for x in (vote.get("selectedOptions") or []) if isinstance(x, str)]
+    if not poll_id or not labels or vote.get("fromMe"):
+        return
+    entry = None
+    for k in _poll_keys(poll_id):
+        entry = await _sessions().get_json(k)
+        if entry:
+            break
+    if not isinstance(entry, dict):
+        return   # not one of ours (or expired)
+    chat_id = entry.get("chat") or ""
+    options = {k.strip().lower(): v for k, v in (entry.get("options") or {}).items()}
+    label = next((x.strip().lower() for x in labels if x.strip().lower() in options), None)
+    if not label or not _is_user_chat(chat_id):
+        return
+    voter = str(vote.get("from") or chat_id)
+    digest = hashlib.sha1(f"{poll_id}|{label}|{voter}".encode()).hexdigest()
+    if not await _sessions().once(f"jf:vote:{digest}"):
+        return
+    if await _flooding(chat_id):
+        log.info("flood guard: ignoring a vote")
+        return
+    fake = {"id": f"vote-{digest}", "from": chat_id, "fromMe": False, "body": options[label], "type": "chat"}
+    background.add_task(_handle_message, session, fake)
+
+
+async def _say(session: str, chat_id: str, reply: Reply) -> None:
     await waha.typing(session, chat_id, False)
-    await waha.send_text(session, chat_id, text)
+    await send_reply(session, chat_id, reply)
 
 
 async def _keep_typing(session: str, chat_id: str) -> None:
@@ -384,7 +478,7 @@ async def _handle_message(session: str, payload: dict) -> None:
         for i, reply in enumerate(replies):
             await _say(session, chat_id, reply)
             # Speak the first short conversational reply (not long cards with links) when the user spoke to us.
-            if case.reply_in_voice and i == 0 and len(reply) < 600 and "http" not in reply:
+            if case.reply_in_voice and i == 0 and isinstance(reply, str) and len(reply) < 600 and "http" not in reply:
                 task = asyncio.create_task(_send_voice(session, chat_id, reply, case.language))
                 _voice_tasks.add(task)
                 task.add_done_callback(_voice_tasks.discard)

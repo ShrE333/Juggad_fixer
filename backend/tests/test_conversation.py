@@ -6,6 +6,7 @@ import time
 from app import guide as guide_mod
 from app.agent import brain
 from app.agent.case import Stage
+from app.agent.choices import Choice
 from app.store import MemoryStore
 
 KEY = "wa:biz:919800000001@c.us"
@@ -22,6 +23,8 @@ EXPERT = {**ASK, "item": "washing machine", "kb_device": None, "confidence": 0.9
           "best_guess": {"fault_description": "Drum bearing noise", "access": "sealed_system", "skill": "expert",
                          "energy_sources": ["mains"], "safety_critical": True}}
 PDF = b"%PDF-1.4 fake"
+NEXT_CAUSE = {"reply": "Sorry! Next suspect: the connection. Is it plugged in firmly?", "next_hypothesis": "loose connection",
+              "needs_opening": False, "new_symptoms": [], "hazards": []}
 
 
 def make(monkeypatch, outputs=(), with_send=True, build=None):
@@ -58,6 +61,14 @@ def make(monkeypatch, outputs=(), with_send=True, build=None):
 
 def run(coro):
     return asyncio.run(coro)
+
+
+def menu(replies) -> Choice:
+    return next(r for r in replies if isinstance(r, Choice))
+
+
+def commands(replies) -> list[str]:
+    return [o.command for o in menu(replies).options]
 
 
 async def settle(agent):
@@ -123,7 +134,8 @@ def test_numbers_diy_stage(monkeypatch):
 
     async def flow():
         r, c = await agent.handle_message(KEY, "chair wobbles", (b"a", "image/jpeg"))
-        assert c.stage == Stage.VERDICT and "1️⃣ Step-by-step" in r[0] and "2️⃣ Live video" in r[0]
+        assert c.stage == Stage.VERDICT and commands(r) == ["start", "video", "new"] and "1️⃣" not in r[0]
+        assert c.last_choice and c.last_choice["options"][1]["command"] == "video"
         await settle(agent)
         r, c = await agent.handle_message(KEY, "2")
         assert "/live/" in r[0] and c.stage == Stage.VERDICT
@@ -132,7 +144,8 @@ def test_numbers_diy_stage(monkeypatch):
         for _ in range(2):
             r, c = await agent.handle_message(KEY, "1")
         r, c = await agent.handle_message(KEY, "1")
-        assert c.stage == Stage.DONE and "Did it work" in r[0] and "2️⃣ Still broken" in r[0]
+        assert c.stage == Stage.DONE and menu(r).question == "Did it work?"
+        assert commands(r) == ["fixed", "still broken", "new"]
         r, c = await agent.handle_message(KEY, "1")
         assert "fixed" in r[0].lower() and c.stage == Stage.DONE
         r, c = await agent.handle_message(KEY, "3")
@@ -142,7 +155,7 @@ def test_numbers_diy_stage(monkeypatch):
 
 
 def test_still_broken_keeps_context(monkeypatch):
-    agent = make(monkeypatch, [CONFIDENT])
+    agent = make(monkeypatch, [CONFIDENT, NEXT_CAUSE])
 
     async def flow():
         await agent.handle_message(KEY, "chair wobbles", (b"a", "image/jpeg"))
@@ -150,9 +163,10 @@ def test_still_broken_keeps_context(monkeypatch):
         await agent.handle_message(KEY, "1")
         for _ in range(3):
             await agent.handle_message(KEY, "done")
-        r, c = await agent.handle_message(KEY, "2")
+        r, c = await agent.handle_message(KEY, "2")  # option 2 of the "Did it work?" menu = still broken
         assert c.stage == Stage.DIAGNOSING and c.device.item == "wooden dining chair"
         assert "wobbles" in c.symptoms and c.steps == [] and c.verdict is None
+        assert r == [NEXT_CAUSE["reply"]] and c.tried_fixes == ["Loose joint"]  # ONE question, a different cause
 
     run(flow())
 
@@ -163,7 +177,7 @@ def test_numbers_expert_stage(monkeypatch):
     async def flow():
         r, c = await agent.handle_message(KEY, "washer is grinding", (b"a", "image/jpeg"))
         assert c.verdict["tier"] in ("expert", "warranty")
-        assert "1️⃣ Live video call" in r[0] and "2️⃣ New problem" in r[0] and "3️⃣" not in r[0]
+        assert commands(r) == ["video", "new"]
         assert "PDF" not in r[0]
         await settle(agent)
         assert agent.files == [] and c.guide_status == ""
@@ -241,7 +255,9 @@ def test_build_failure_marks_failed_and_apologises(monkeypatch):
         await settle(agent)
         c = await agent.store.get_case(KEY)
         assert c.guide_status == "failed" and c.stage == Stage.VERDICT
-        assert agent.notes and "*1*" in agent.notes[0][1] and agent.files == []
+        assert agent.notes and "couldn't make the PDF" in agent.notes[0][1] and agent.files == []
+        offer = agent.notes[1][1]
+        assert isinstance(offer, Choice) and [o.command for o in offer.options] == ["start"]
 
     run(flow())
 

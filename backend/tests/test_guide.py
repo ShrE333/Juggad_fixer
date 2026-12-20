@@ -225,13 +225,83 @@ def test_illustrate_free_tier_makes_only_the_cover(monkeypatch):
     assert cover and steps == [None, None, None] and len(seen) == 1 and "showing this problem" in seen[0]
 
 
-def test_no_image_pdf_has_placeholders_and_no_empty_simulated_box():
+def test_no_image_pdf_has_placeholders_and_no_glyph_icons():
     p = clean_plan(_raw(2), "kb", 7)
     html = build_html(p, lang="en-IN", item="keyboard", verdict=_case().verdict,
                       photo=(_png(), "image/png"), cover=None, step_images=[None, None])
     assert html.count('class="ph"') == 2 and 'class="photos single"' in html
     assert html.count("<figure>") == 1 and "AI-generated simulation</figcaption>" not in html
-    assert 'class="sim"' not in html
+    assert 'class="icon"' not in html and ".icon" not in html and "dashed" not in html
+    assert '<span class="big">1</span>' in html and '<span class="big">2</span>' in html and "T0" in html
     with_img = build_html(p, lang="en-IN", item="keyboard", verdict=_case().verdict,
                           photo=(_png(), "image/png"), cover=_png(), step_images=[_png(), None])
     assert with_img.count('class="ph"') == 1 and with_img.count("<figure>") == 2
+    assert with_img.count('<div class="shot"><img') == 1
+
+
+def test_appearance_prefixes_every_image_prompt():
+    p = clean_plan(_raw(3, appearance="A matte black keyboard with white keys and a red Logitech logo."), "kb", 7)
+    assert p.appearance.startswith("A matte black keyboard")
+    assert all(st.image_prompt.startswith(p.appearance) and f"hands {i}" in st.image_prompt
+               for i, st in enumerate(p.steps))
+    assert clean_plan(_raw(1), "kb", 7).steps[0].image_prompt == "hands 0"   # no appearance: untouched
+
+
+def test_cover_prompt_carries_appearance_and_problem(monkeypatch):
+    from app.guide.illustrate import illustrate
+    seen = []
+
+    async def gen(prompt, reference=None, seed=7):
+        seen.append(prompt)
+        return _png()
+    monkeypatch.setattr(images, "generate", gen)
+    monkeypatch.setattr(images, "budget", lambda: None)
+    plan = clean_plan(_raw(1, appearance="A red steel kettle."), "kettle", 7)
+    asyncio.run(illustrate(plan, "kettle", "leaking lid", None))
+    cover = next(p for p in seen if "showing this problem" in p)
+    assert "A red steel kettle." in cover and "leaking lid" in cover
+
+
+def test_planner_prompt_asks_for_appearance():
+    from app.guide.planner import _prompt
+    c = _case(observations=["red kettle with a white handle"])
+    system, prompt = _prompt(c, "kettle", 5, True)
+    assert '"appearance"' in system and "red kettle with a white handle" in prompt
+
+
+def test_footer_is_short_and_not_clipped():
+    from app.guide.pdf import CSS
+    p = clean_plan(_raw(1), "kb", 7)
+    html = build_html(p, lang="en-IN", item="kb", verdict=None, photo=None, cover=None, step_images=[])
+    assert '<div class="foot">Jugaad Fixer · AI pictures are simulations</div>' in html
+    foot_rule = next(line for line in CSS.splitlines() if line.startswith(".foot"))
+    assert "overflow" not in foot_rule
+    assert "@bottom-left" in CSS and "width: 150mm" in CSS and "counter(page)" in CSS
+
+
+def test_no_literal_bullets_from_the_llm():
+    raw = _raw(2, tools=["• puller", "- tweezers", "* cloth"], safety=["● Unplug it"], call_expert_if=["▪ Smoke"])
+    raw["steps"][0].update(title="• Switch off", instruction="• Unplug it", caution="- Hot")
+    p = clean_plan(raw, "kb", 7)
+    assert p.tools == ["puller", "tweezers", "cloth"] and p.steps[0].title == "Switch off"
+    assert p.steps[0].caution == "Hot" and p.steps[0].instruction == "Unplug it"
+    html = build_html(p, lang="en-IN", item="kb", verdict=_case().verdict, photo=None, cover=None, step_images=[])
+    assert "•" not in html and "●" not in html and "▪" not in html
+
+
+def test_two_column_step_grid_and_still_stuck_callout():
+    from app.guide.pdf import CSS
+    p = clean_plan(_raw(4), "kb", 7)
+    html = build_html(p, lang="en-IN", item="kb", verdict=_case().verdict, photo=None, cover=None, step_images=[None] * 4)
+    assert '<div class="steps grid2">' in html and html.count('<div class="card">') == 4
+    assert ".card { display: inline-block;" in CSS and "width: 48.6%" in CSS and "object-fit: cover" in CSS
+    assert 'class="stuck">Still stuck? Reply on WhatsApp and type jugaad<' in html
+    assert html.index('class="stuck"') > html.index('class="steps')
+    assert html.count('class="bar"') == 1 and 'class="box"' in html
+
+
+def test_fallback_plan_is_clean():
+    from app.guide.planner import fallback_plan
+    c = _case(observations=["black keyboard", "white keys"])
+    p = fallback_plan(c, "keyboard", 5)
+    assert p.steps and "black keyboard" in p.appearance

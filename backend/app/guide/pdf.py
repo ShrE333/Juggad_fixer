@@ -1,4 +1,9 @@
-"""HTML (escaped, base64 images) -> A4 PDF via WeasyPrint. Without Pango/WeasyPrint the PDF is just None."""
+"""HTML (escaped, base64 images) -> A4 PDF via WeasyPrint. Without Pango/WeasyPrint the PDF is just None.
+
+Layout: slim brand bar, title + chips, "Your photo | AI simulation" pair, summary, tools/parts/safety in a 2-column
+grid, then step cards in a 2-column grid (image on top, 4:3-ish crop; a numbered marigold panel when there is none),
+the test/expert notes and a "Still stuck?" callout. Bullets are CSS only (no literal bullet characters).
+"""
 
 from __future__ import annotations
 
@@ -7,7 +12,7 @@ import base64
 import logging
 from html import escape as e
 
-from app.guide.planner import Plan
+from app.guide.planner import LABEL_DEFAULTS, Plan, _unbullet
 
 log = logging.getLogger(__name__)
 
@@ -15,40 +20,53 @@ FONTS = ('"Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Tel
          '"Noto Sans Gujarati", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Gurmukhi", '
          '"Noto Sans Oriya", sans-serif')
 CSS = """
-@page { size: A4; margin: 16mm 14mm 20mm; @bottom-center { content: string(foot); font-size: 8pt; color: #777; } }
-html { font-family: FONTS; font-size: 11pt; color: #1f2933; line-height: 1.5; }
-.foot { string-set: foot content(); height: 0; overflow: hidden; font-size: 0; }
-.brand { color: #e8590c; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: 10pt; }
-h1 { font-size: 24pt; margin: 4px 0 2px; line-height: 1.2; }
-h2 { font-size: 14pt; margin: 18px 0 6px; color: #e8590c; }
-.item { color: #52606d; margin: 0 0 10px; }
-.chips span { display: inline-block; padding: 3px 10px; margin: 0 6px 6px 0; border-radius: 12px; background: #f1f3f5; font-size: 9.5pt; }
+@page { size: A4; margin: 12mm 12mm 18mm;
+  @bottom-left { content: string(foot); width: 150mm; font-size: 8pt; color: #777; vertical-align: top; padding-top: 3mm; }
+  @bottom-right { content: counter(page) " / " counter(pages); width: 30mm; font-size: 8pt; color: #777; text-align: right; vertical-align: top; padding-top: 3mm; } }
+html { font-family: FONTS; font-size: 10pt; color: #1f2933; line-height: 1.45; }
+.foot { string-set: foot content(); height: 0; font-size: 0; line-height: 0; margin: 0; }
+.bar { background: #e8590c; color: #fff; padding: 3mm 5mm; border-radius: 3mm; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; font-size: 9.5pt; }
+h1 { font-size: 21pt; margin: 4mm 0 1mm; line-height: 1.2; }
+h2 { font-size: 11.5pt; margin: 0 0 1.5mm; color: #e8590c; }
+.item { color: #52606d; margin: 0 0 2mm; }
+.chips span { display: inline-block; padding: 1mm 3mm; margin: 0 2mm 2mm 0; border-radius: 4mm; background: #f1f3f5; font-size: 9pt; }
 .chips .badge { color: #fff; font-weight: 700; }
 .badge.diy { background: #2f9e44 !important; } .badge.diy_careful { background: #f08c00 !important; }
-.photos { display: flex; gap: 10px; margin: 10px 0; }
-.photos figure { flex: 1; margin: 0; } .photos img { width: 100%; border-radius: 8px; max-height: 70mm; object-fit: cover; }
-figcaption { font-size: 8.5pt; color: #777; text-align: center; }
-ul { margin: 4px 0 4px 18px; padding: 0; }
-.safety { background: #fff4e6; border-left: 5px solid #f08c00; padding: 8px 14px; border-radius: 6px; margin: 14px 0; }
-.safety h2 { margin-top: 0; color: #d9480f; }
-.card { break-inside: avoid; border: 1px solid #dee2e6; border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
-.card .head { display: flex; align-items: center; gap: 10px; }
-.num { background: #e8590c; color: #fff; font-size: 18pt; font-weight: 700; width: 38px; height: 38px; border-radius: 19px; text-align: center; line-height: 38px; flex: none; }
-.card h3 { margin: 0; font-size: 13pt; }
-.card img { width: 100%; max-height: 80mm; object-fit: cover; border-radius: 8px; margin: 10px 0 2px; }
-.ph { display: flex; align-items: center; justify-content: center; gap: 18px; height: 26mm; margin: 10px 0 8px; border-radius: 8px; background: #fff4e6; border: 1px dashed #ffc078; }
-.ph .big { font-size: 30pt; font-weight: 700; color: #f08c00; }
-.ph .icon { position: relative; width: 38px; height: 38px; }
-.ph .icon i { position: absolute; left: 4px; top: 16px; width: 30px; height: 7px; background: #f08c00; border-radius: 4px; transform: rotate(-45deg); }
-.ph .icon b { position: absolute; left: 0; top: 0; width: 15px; height: 15px; border: 5px solid #f08c00; border-radius: 50%; box-sizing: border-box; }
-.photos.single figure { flex: none; width: 60%; }
-.sim { font-size: 8pt; color: #868e96; margin: 0 0 6px; }
-.caution { background: #fff5f5; border-left: 4px solid #e03131; padding: 5px 10px; border-radius: 4px; margin-top: 8px; font-size: 10pt; }
-.final { break-inside: avoid; }
-.expert { background: #fff5f5; border-left: 5px solid #e03131; padding: 8px 14px; border-radius: 6px; margin-top: 12px; }
-.sources { break-inside: avoid; font-size: 9.5pt; color: #52606d; margin-top: 16px; }
-.sources h2 { font-size: 11pt; }
 .chips .manuals { background: #e7f5ff; color: #1864ab; }
+.photos { margin: 2mm 0 3mm; }
+.photos figure { display: inline-block; vertical-align: top; width: 49%; margin: 0 .8% 0 0; }
+.photos.single figure { width: 60%; }
+.photos img { display: block; width: 100%; height: 58mm; object-fit: cover; border-radius: 2.5mm; }
+figcaption { font-size: 8pt; color: #777; text-align: center; margin-top: 1mm; }
+.summary { margin: 0 0 3mm; }
+ul { list-style: disc; margin: 0 0 0 4.5mm; padding: 0; }
+li { margin: 0 0 .8mm; }
+.box { display: inline-block; vertical-align: top; width: 49%; box-sizing: border-box; margin: 0 .8% 2.5mm 0; padding: 2.5mm 3.5mm;
+  border: 1px solid #dee2e6; border-radius: 2.5mm; break-inside: avoid; font-size: 9.5pt; }
+.box.safety { background: #fff4e6; border-color: #ffc078; }
+.box.safety h2 { color: #d9480f; }
+.box a { word-break: break-all; font-size: 8.5pt; }
+.steps { margin-top: 2mm; }
+.card { display: inline-block; vertical-align: top; width: 48.6%; box-sizing: border-box; margin: 0 1.2% 4mm 0;
+  border: 1px solid #dee2e6; border-radius: 3mm; padding: 2.5mm; break-inside: avoid; }
+.card .shot { width: 100%; height: 63mm; border-radius: 2mm; }
+.card img { display: block; width: 100%; height: 63mm; object-fit: cover; border-radius: 2mm; }
+.ph { width: 100%; height: 34mm; border-radius: 2mm; background: linear-gradient(135deg, #ffe8cc, #ffc078); text-align: center; }
+.ph .big { display: block; font-size: 34pt; font-weight: 700; color: #d9480f; line-height: 22mm; padding-top: 3mm; }
+.ph .cap { display: block; font-size: 9pt; color: #9c4a0a; line-height: 1.2; padding: 0 3mm; }
+.head { display: flex; align-items: center; margin: 2.5mm 0 1.5mm; }
+.num { background: #e8590c; color: #fff; font-size: 12pt; font-weight: 700; width: 8mm; height: 8mm; border-radius: 4mm; text-align: center; line-height: 8mm; flex: none; margin-right: 2.5mm; }
+.card h3 { margin: 0; font-size: 11pt; line-height: 1.25; }
+.card p { margin: 0; font-size: 9.5pt; }
+.caution { background: #fff5f5; border-left: 1.2mm solid #e03131; padding: 1.5mm 2.5mm; border-radius: 1mm; margin-top: 2mm; font-size: 9pt; }
+.final { margin-top: 3mm; }
+.final p { margin: 0 0 2mm; }
+.expert { break-inside: avoid; background: #fff5f5; border-left: 1.5mm solid #e03131; padding: 2.5mm 4mm; border-radius: 2mm; margin-top: 3mm; }
+.expert h2 { color: #c92a2a; }
+.stuck { break-inside: avoid; margin-top: 4mm; padding: 4mm 5mm; border-radius: 3mm; text-align: center; font-weight: 700; font-size: 12pt;
+  color: #7a2e00; background: linear-gradient(135deg, #ffe8cc, #ffc078); }
+.sources { break-inside: avoid; font-size: 8.5pt; color: #52606d; margin-top: 4mm; }
+.sources h2 { font-size: 10pt; }
 a { color: #1c7ed6; }
 """.replace("FONTS", FONTS)
 
@@ -60,12 +78,13 @@ def _img(data: bytes | None) -> str:
     return f'<img alt="" src="data:{mime};base64,{base64.b64encode(data).decode()}">'
 
 
-def _placeholder(n: int) -> str:
-    """Panel for a step without an AI image: big step number + a simple CSS tool icon."""
-    return f'<div class="ph"><span class="icon"><b></b><i></i></span><span class="big">{n}</span></div>'
+def _placeholder(n: int, title: str) -> str:
+    """Panel for a step without an AI image: the step number big on a soft marigold gradient plus a short title."""
+    return f'<div class="ph"><span class="big">{n}</span><span class="cap">{e(title[:60])}</span></div>'
 
 
 def _ul(items: list[str]) -> str:
+    items = [t for t in (_unbullet(i) for i in items) if t]
     return "<ul>" + "".join(f"<li>{e(i)}</li>" for i in items) + "</ul>" if items else ""
 
 
@@ -115,34 +134,39 @@ def build_html(plan: Plan, *, lang: str, item: str, verdict: dict | None, photo:
         photos = '<div class="photos' + (" single" if len(pairs) == 1 else "") + '">' + "".join(
             f"<figure>{_img(d)}<figcaption>{e(c)}</figcaption></figure>" for d, c in pairs) + "</div>"
     link = v.get("part_search_url")
-    part_link = f'<p><a href="{e(link, quote=True)}">{e(link)}</a></p>' if link else ""
+    part_link = f'<a href="{e(link, quote=True)}">{e(link)}</a>' if link else ""
     safety = _dedupe(plan.safety + list(v.get("safety_notes") or []))
+    boxes = []
+    if plan.tools:
+        boxes.append(f'<div class="box"><h2>{e(L["tools"])}</h2>{_ul(plan.tools)}</div>')
+    if plan.parts or part_link:
+        boxes.append(f'<div class="box"><h2>{e(L["parts"])}</h2>{_ul(plan.parts)}{part_link}</div>')
+    if safety:
+        boxes.append(f'<div class="box safety"><h2>{e(L["safety"])}</h2>{_ul(safety)}</div>')
     cards = []
-    for i, s in enumerate(plan.steps):
+    for i, st in enumerate(plan.steps):
         img = step_images[i] if i < len(step_images) else None
         cards.append(
-            f'<div class="card"><div class="head"><div class="num">{i + 1}</div><h3>{e(s.title)}</h3></div>'
-            + (f'{_img(img)}<p class="sim">{e(L["simulated"])}</p>' if img else _placeholder(i + 1))
-            + f"<p>{e(s.instruction)}</p>"
-            + (f'<div class="caution">{e(s.caution)}</div>' if s.caution else "") + "</div>")
+            '<div class="card">' + (f'<div class="shot">{_img(img)}</div>' if img else _placeholder(i + 1, st.title))
+            + f'<div class="head"><div class="num">{i + 1}</div><h3>{e(st.title)}</h3></div>'
+            + f"<p>{e(st.instruction)}</p>"
+            + (f'<div class="caution">{e(st.caution)}</div>' if st.caution else "") + "</div>")
     final = ""
     if plan.test:
         final += f"<h2>{e(L['test'])}</h2><p>{e(plan.test)}</p>"
     if plan.call_expert_if:
-        final += (f'<div class="expert"><h2 style="margin-top:0;color:#c92a2a">{e(L["call_expert_if"])}</h2>'
-                  f"{_ul(plan.call_expert_if)}</div>")
-    tools = f'<h2>{e(L["tools"])}</h2>{_ul(plan.tools)}' if plan.tools else ""
-    parts = f'<h2>{e(L["parts"])}</h2>{_ul(plan.parts)}{part_link}' if plan.parts or part_link else ""
-    safety_box = f'<div class="safety"><h2>{e(L["safety"])}</h2>{_ul(safety)}</div>' if safety else ""
-    summary = f"<p>{e(plan.summary)}</p>" if plan.summary else ""
+        final += f'<div class="expert"><h2>{e(L["call_expert_if"])}</h2>{_ul(plan.call_expert_if)}</div>'
+    stuck = L.get("still_stuck") or LABEL_DEFAULTS["still_stuck"]
+    summary = f'<p class="summary">{e(plan.summary)}</p>' if plan.summary else ""
     return f"""<!doctype html><html lang="{e(lang, quote=True)}"><head><meta charset="utf-8"><title>{e(plan.title)}</title>
 <style>{CSS}</style></head><body>
 <div class="foot">{e(L["footer"])}</div>
-<div class="brand">Jugaad Fixer</div><h1>{e(plan.title)}</h1><p class="item">{e(item)}</p>
+<div class="bar">Jugaad Fixer</div><h1>{e(plan.title)}</h1><p class="item">{e(item)}</p>
 <div class="chips">{''.join(chips)}</div>
-{summary}{photos}{tools}{parts}{safety_box}
-{''.join(cards)}
+{summary}{photos}<div class="info">{''.join(boxes)}</div>
+<div class="steps grid2">{''.join(cards)}</div>
 <div class="final">{final}</div>
+<div class="stuck">{e(stuck)}</div>
 {_sources(plan)}
 </body></html>"""
 

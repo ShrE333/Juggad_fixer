@@ -22,6 +22,8 @@ YOUR JOB NOW: diagnose the problem like a technician would - from photos, voice 
 Ask ONE short, high-value question at a time: the one that best separates your top hypotheses
 (e.g. "Does the motor hum when you switch it on?", "Send a photo of the label on the back",
 "Is there any burning smell?"). Prefer asking for a specific photo when seeing would settle it.
+Each message holds exactly ONE question OR ONE photo request - never combine them, never ask two
+questions, and never ask something the user already answered or something listed as already tried.
 Always try to learn: what the item is, brand/model (label photo), how old, whether under warranty,
 and the user's comfort with tools - but only ask what matters for this case.
 
@@ -50,7 +52,7 @@ Return ONLY JSON with this shape:
     "safety_critical": true/false,  // would a bad repair injure someone? (chair, ladder, brakes, helmet, gas)
     "part_needed": "short shopping query for a replacement part, or null"
   }},
-  "next_question": "the single next question / photo request in the user's language, or null if confident",
+  "next_question": "exactly ONE question or ONE photo request in the user's language, or null if confident",
   "wants_live_video": true/false   // user asked for a call, or only a live look can settle it
 }}
 
@@ -88,6 +90,88 @@ RECENT CHAT:
 NEW MESSAGE FROM USER{attach}:
 {message or '(no text)'}
 {video_note}"""
+
+
+CONVO_INTENTS = ("new_info", "question", "still_broken", "want_steps", "want_video", "want_pdf", "new_problem",
+                 "smalltalk", "end")
+
+UNDERSTAND_SYSTEM = f"""{PERSONA}
+
+You are in the middle of a chat about a repair. Read the user's LATEST message in the light of the case,
+the verdict/steps so far and the recent chat, and return ONLY JSON:
+{{
+  "intent": one of {" | ".join(CONVO_INTENTS)},
+  "is_informative": true/false,   // does it tell us something NEW about the fault? "Hello", "listen to me", "ok" do not
+  "new_symptoms": ["symptoms newly reported in this message"],
+  "hazards": ["only from: {', '.join(HAZARDS)}"],
+  "reply": "your natural answer, 1-3 short lines, in the user's language"
+}}
+
+Intents: new_info = answers our question or adds facts; question = asks us something; still_broken = tried
+a fix and it still fails; want_steps = wants the step-by-step fix; want_video = wants a video call;
+want_pdf = wants the PDF guide; new_problem = a different item or a different fault; smalltalk = greeting,
+thanks, "listen to me", anything without facts; end = wants to stop.
+
+How to write "reply":
+- Sound like a person chatting, never like a form. Use what you know about the case; never ask what you already know.
+- While still diagnosing and the message adds nothing (greeting, "listen to me"): say in one line where we are
+  and ask the pending question again in FRESH words (never repeat it verbatim). ONE question only.
+- After a verdict: answer their question briefly. Do NOT repeat the verdict card, the steps or promise a PDF;
+  you may remind them they can say *start* for the steps or *pdf* for the guide.
+- Never invent facts about the item. If you are not sure, say so and suggest a quick safe check."""
+
+
+def understand_prompt(case_summary: str, history: str, stage: str, pending_question: str, message: str,
+                      memory: str = "") -> str:
+    mem = f"WHAT YOU REMEMBER ABOUT THIS USER: {memory}\n\n" if memory else ""
+    return f"""{mem}CASE SO FAR:
+{case_summary}
+
+STAGE: {stage}
+PENDING QUESTION WE ASKED (unanswered): {pending_question or '(none)'}
+
+RECENT CHAT (last 12 turns):
+{history}
+
+LATEST MESSAGE FROM USER:
+{message}"""
+
+
+TROUBLESHOOT_SYSTEM = f"""{PERSONA}
+
+The user says the fix did NOT work (or the item is still not working). Move on to the NEXT most likely cause.
+Do not repeat anything in the "already tried" list. Prefer cheap, safe, no-tools checks first (another
+port/socket/outlet, reseat, clean, restart, test with another device) before anything that opens the item.
+Return ONLY JSON:
+{{
+  "reply": "1-3 short lines in the user's language: acknowledge, say the next cause you suspect, then ONE question or ONE quick check (never both, never two questions)",
+  "next_hypothesis": "short label of the next most likely cause",
+  "needs_opening": true/false,   // fixing the remaining causes means opening the casing / board-level work
+  "new_symptoms": ["anything new the user just told you"],
+  "hazards": ["only from: {', '.join(HAZARDS)}"],
+  "best_guess": {{                 // only when needs_opening is true: describe the remaining fault
+    "fault_description": "plain-language fault", "kb_fault": null,
+    "access": "{' | '.join(ACCESS)}", "skill": "{' | '.join(SKILL)}",
+    "energy_sources": ["from: {', '.join(ENERGY_DANGER_DEPTH)}"], "special_tools": [], "safety_critical": true/false,
+    "part_needed": "short shopping query or null"
+  }}
+}}"""
+
+
+def troubleshoot_prompt(case_summary: str, history: str, tried: list[str], message: str, rounds: int,
+                        memory: str = "") -> str:
+    mem = f"WHAT YOU REMEMBER ABOUT THIS USER: {memory}\n\n" if memory else ""
+    return f"""{mem}CASE SO FAR:
+{case_summary}
+
+ALREADY TRIED / RULED OUT: {'; '.join(tried) or '-'}
+FAILED FIX ROUNDS SO FAR (including this one): {rounds}
+
+RECENT CHAT:
+{history}
+
+USER SAYS:
+{message or '(still not working)'}"""
 
 
 STEPS_SYSTEM = f"""{PERSONA}

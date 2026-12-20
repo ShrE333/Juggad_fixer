@@ -28,7 +28,8 @@ LABEL_DEFAULTS = {
     "your_photo": "Your photo",
     "sources": "Sources",
     "based_on_manuals": "Based on real repair manuals",
-    "footer": "Jugaad Fixer · Illustrations are AI-generated simulations, not photos of your item.",
+    "footer": "Jugaad Fixer · AI pictures are simulations",
+    "still_stuck": "Still stuck? Reply on WhatsApp and type jugaad",
 }
 
 
@@ -43,6 +44,7 @@ class Step:
 @dataclass
 class Plan:
     title: str
+    appearance: str = ""      # one sentence: the item's visible look; prefixed to every image prompt
     summary: str = ""
     difficulty: str = ""
     time_minutes: int | None = None
@@ -61,10 +63,18 @@ def _s(v, limit: int = 600) -> str:
     return v.strip()[:limit] if isinstance(v, str) else ""
 
 
+_BULLETS = "•●▪◦‣∙·*-–—➤➢▶►✓✔ 	"
+
+
+def _unbullet(t: str) -> str:
+    """LLMs love to prefix list items with their own bullet; the PDF draws bullets in CSS."""
+    return t.lstrip(_BULLETS)
+
+
 def _strs(v, n: int = 12) -> list[str]:
     if isinstance(v, str):
         v = [v]
-    return [t for t in (_s(x, 300) for x in v[:n]) if t] if isinstance(v, list) else []
+    return [t for t in (_unbullet(_s(x, 300)) for x in v[:n]) if t] if isinstance(v, list) else []
 
 
 def cited_sources(raw: object, passages: list[rag.Passage]) -> list[dict]:
@@ -88,10 +98,10 @@ def clean_plan(raw: object, item: str, max_steps: int, passages: list[rag.Passag
     for st in raw.get("steps") if isinstance(raw.get("steps"), list) else []:
         if not isinstance(st, dict):
             continue
-        title, instr = _s(st.get("title"), 120), _s(st.get("instruction"))
+        title, instr = _unbullet(_s(st.get("title"), 120)), _unbullet(_s(st.get("instruction")))
         if not (title or instr):
             continue
-        steps.append(Step(title or instr[:60], instr or title, _s(st.get("caution")) or None,
+        steps.append(Step(title or instr[:60], instr or title, _unbullet(_s(st.get("caution"))) or None,
                           _s(st.get("image_prompt"), 500)))
     if not steps:
         return None
@@ -103,8 +113,12 @@ def clean_plan(raw: object, item: str, max_steps: int, passages: list[rag.Passag
         minutes = minutes if 0 < minutes < 1000 else None
     except (TypeError, ValueError):
         minutes = None
+    appearance = _s(raw.get("appearance"), 300)
+    if appearance:   # every picture starts with the same description so the item looks the same throughout
+        for st in steps:
+            st.image_prompt = f"{appearance} {st.image_prompt}".strip()
     return Plan(
-        title=_s(raw.get("title"), 120) or item, summary=_s(raw.get("summary")),
+        title=_s(raw.get("title"), 120) or item, appearance=appearance, summary=_s(raw.get("summary")),
         difficulty=_s(raw.get("difficulty"), 40), time_minutes=minutes,
         tools=_strs(raw.get("tools")), parts=_strs(raw.get("parts")), safety=_strs(raw.get("safety")),
         steps=steps[:max_steps], test=_s(raw.get("test")), call_expert_if=_strs(raw.get("call_expert_if")),
@@ -122,7 +136,9 @@ def fallback_plan(case: Case, item: str, max_steps: int) -> Plan:
     if not steps:
         steps = [Step("1", t) for t in (v.get("reasons") or [])[:max_steps]] or [
             Step("1", f"Switch off and unplug the {item}, then check it carefully before touching anything.")]
+    look = "; ".join(case.observations[-3:])[:300]
     return Plan(title=f"{item}: {v.get('fault_label') or case.fault_description or 'repair'}"[:120],
+                appearance=f"The {item}: {look}." if look else "",
                 tools=list(v.get("tools") or [])[:12], safety=list(v.get("safety_notes") or []),
                 steps=steps, caption=f"Jugaad Fixer repair guide: {item}")
 
@@ -152,7 +168,8 @@ anything not in the curated steps/safety notes). {careful}
 If curated steps exist, adapt them faithfully (clearer wording, split/merge at most) - do not invent new risky ones.{manual_rules}
 
 Return ONLY JSON:
-{{"title": "...", "summary": "1-2 sentences", "difficulty": "Easy|Medium", "time_minutes": 15,
+{{"title": "...", "appearance": "ONE English sentence describing how THIS item looks: colour, shape, material, brand marks",
+ "summary": "1-2 sentences", "difficulty": "Easy|Medium", "time_minutes": 15,
  "tools": [], "parts": [], "safety": [],
  "steps": [{{"title": "short", "instruction": "1-3 clear sentences", "caution": "string or null",
             "image_prompt": "ENGLISH, concrete and visual"}}],
@@ -160,14 +177,16 @@ Return ONLY JSON:
  "labels": {{"tools": "..", "parts": "..", "safety": "..", "step": "..", "test": "..", "call_expert_if": "..",
             "simulated": "AI-generated simulation", "your_photo": "Your photo",
             "sources": "Sources", "based_on_manuals": "Based on real repair manuals",
-            "footer": "Jugaad Fixer · Illustrations are AI-generated simulations, not photos of your item."}}}}
+            "footer": "Jugaad Fixer · AI pictures are simulations", "still_stuck": "Still stuck? Reply on WhatsApp and type jugaad"}}}}
  plus "sources_used": [numbers of the manual passages you actually used, [] if none]
 
 Rules:
 - 3 to {max_steps} steps. Step 1 makes it safe (unplug / switch off / close the valve). The last step is a safe test.
 - ALL user-facing text (and every value in "labels") in the user's language ({case.language}), natural everyday style,
   matching the user's skill level ({case.user_skill}). image_prompt is ALWAYS English.
-- image_prompt describes THIS item (brand, colour, type, what the photo shows) and the exact action of the step,
+- "appearance" is the item's visible look (colour, shape, brand marks, material) taken from the case observations and
+  the photo; it is prefixed to every image_prompt, so image_prompt itself only needs the action and framing.
+- image_prompt describes the exact action of the step on THIS same item (same colour, brand marks, material),
   e.g. "close-up of hands lifting a stuck key cap off a black mechanical keyboard with a plastic keycap puller". No text in images."""
     prompt = f"""CASE:
 {case.summary()}
@@ -178,6 +197,7 @@ Tools from triage: {', '.join(v.get('tools') or []) or '-'}
 Curated steps:
 {curated}
 {'The latest user photo is attached; describe the real item in image_prompts.' if has_photo else ''}
+Visible appearance noted so far: {'; '.join(case.observations[-6:]) or '-'}
 Item: {item}"""
     if passages:
         prompt += "\n\nREPAIR MANUAL EXCERPTS:\n" + rag.context_block(passages)

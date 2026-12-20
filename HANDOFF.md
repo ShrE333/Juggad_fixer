@@ -25,7 +25,10 @@ VIDEO_LADDER=gemini-lite,gemini,bedrock
 WATCH_LADDER=gemma,groq-vision,gemini-lite,gemini,bedrock
 STT_LADDER=aws,groq,sarvam
 TTS_LADDER=aws,sarvam
-IMAGE_LADDER=bedrock,pollinations
+IMAGE_LADDER=bedrock,gemini-image,cloudflare,pollinations
+CF_ACCOUNT_ID=<optional: free Cloudflare account id>
+CF_API_TOKEN=<optional: Workers AI token>
+USE_POLLS=true
 GROQ_API_KEY=<your free Groq key>
 GEMINI_API_KEY=<your free Google AI Studio key>
 GROQ_SEARCH_MODEL=
@@ -35,6 +38,14 @@ KB_ID=
 **Bake iFixit guides into the image:** `cd backend && python scripts/ingest_kb.py --playbooks --ifixit --local`, commit `backend/app/knowledge/corpus/`, redeploy (the Dockerfile copies `app/`). iFixit is CC BY-NC-SA 3.0; attribution is kept in each document and the PDF's Sources.
 
 **Expect and handle:** free-tier rate limits. A failing provider/model goes on a cooldown and the ladder moves to the next one; Pollinations cools down 60 s after 429/5xx/timeout; if everything is rate-limited the user gets an "overloaded, try again in a few minutes" message. Switching to Bedrock later is `BEDROCK_ENABLED=true` plus the ladders (and optionally `KB_ID`).
+
+**Polls, better pictures, new vision model.**
+
+- **Tap-to-choose menus (`USE_POLLS=true`, default).** Menus ("What next?", yes/no, ...) are sent as native WhatsApp polls (WAHA `sendPoll`); a tap arrives as a `poll.vote` webhook event (the bot subscribes to it automatically within a minute of starting) and is handled exactly like typing that option. Set `USE_POLLS=false` for numbered text options; they are also the automatic fallback when `sendPoll` fails.
+- **Cloudflare Workers AI images (free).** Create a free Cloudflare account, open My Profile -> API Tokens -> Create Token -> the "Workers AI" template, and copy the token. The account id is in the dashboard URL (`dash.cloudflare.com/<ACCOUNT_ID>/...`). Set `CF_ACCOUNT_ID` and `CF_API_TOKEN` (model: `CF_IMAGE_MODEL`, default FLUX schnell). Every step then gets its own picture within the free daily allowance (an exhausted allowance rests for an hour). Only the text prompt is sent, never your photo.
+- **Nano Banana (`GEMINI_IMAGE_MODEL`).** Edits the user's real photo into each step, so the pictures show *their* item. The Gemini API has no free tier for image models, so this needs a paid Gemini key; leave it empty on free plans.
+- **`IMAGE_LADDER=bedrock,gemini-image,cloudflare,pollinations`** is the default; unconfigured providers are skipped. With no Cloudflare keys only the cover is illustrated (keyless Pollinations allows one image per ~45 s) and the other steps get numbered panels.
+- **`GROQ_VISION_MODEL=qwen/qwen3.8-27b`** is the new default for photo diagnosis, because Llama 4 Scout was retired.
 
 Everything below that mentions Bedrock, Nova Canvas or the Knowledge Base applies **when Bedrock is enabled**.
 

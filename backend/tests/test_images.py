@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import httpx
@@ -168,3 +169,139 @@ def test_api_key_sent_as_bearer(monkeypatch):
     _http(monkeypatch, handler)
     assert asyncio.run(images.generate("x"))
     assert seen["auth"] == "Bearer secret-k"
+
+
+# ---------------------------------------------------------------- cloudflare + gemini-image
+def _cf(monkeypatch, ladder="cloudflare"):
+    s = get_settings()
+    monkeypatch.setattr(s, "image_ladder", ladder)
+    monkeypatch.setattr(s, "cf_account_id", "acct1")
+    monkeypatch.setattr(s, "cf_api_token", "tok")
+    monkeypatch.setattr(s, "cf_image_model", "@cf/black-forest-labs/flux-1-schnell")
+
+
+def test_cloudflare_request_shape_and_base64_result(monkeypatch):
+    import base64
+    import json
+    _cf(monkeypatch)
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(200, json={"result": {"image": base64.b64encode(_jpeg()).decode()}, "success": True})
+    _http(monkeypatch, handler)
+    out = asyncio.run(images.generate("p" * 3000, reference=(b"PRIVATE", "image/jpeg"), seed=5))
+    assert out and out[:8] == b"\x89PNG\r\n\x1a\n"
+    r = seen[0]
+    assert str(r.url) == "https://api.cloudflare.com/client/v4/accounts/acct1/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    assert r.headers["authorization"] == "Bearer tok"
+    body = json.loads(r.content)
+    assert body == {"prompt": "p" * 2048, "steps": 4, "seed": 5}
+    assert b"PRIVATE" not in r.content
+
+
+def test_cloudflare_raw_bytes_response(monkeypatch):
+    _cf(monkeypatch)
+    _http(monkeypatch, lambda r: httpx.Response(200, content=_jpeg(), headers={"content-type": "image/jpeg"}))
+    assert asyncio.run(images.generate("x"))[:4] == b"\x89PNG"
+
+
+def test_cloudflare_429_cools_for_an_hour_and_5xx_for_a_minute(monkeypatch):
+    _cf(monkeypatch, "cloudflare")
+    n = {"calls": 0, "status": 429}
+
+    def handler(req):
+        n["calls"] += 1
+        return httpx.Response(n["status"], json={"errors": [{"message": "daily limit"}]})
+    _http(monkeypatch, handler)
+    assert asyncio.run(images.generate("x")) is None and asyncio.run(images.generate("x")) is None
+    assert n["calls"] == 1
+    assert 3500 < images._cooldown["cloudflare"] - images.time.monotonic() <= 3601
+    images.reset_cooldowns()
+    n["status"] = 503
+    assert asyncio.run(images.generate("x")) is None
+    assert 50 < images._cooldown["cloudflare"] - images.time.monotonic() <= 60
+
+
+def test_cloudflare_skipped_without_keys_falls_to_pollinations(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "image_ladder", "cloudflare,pollinations")
+    monkeypatch.setattr(s, "cf_account_id", "")
+    hosts = []
+    _http(monkeypatch, lambda r: hosts.append(r.url.host) or httpx.Response(200, content=_png()))
+    assert asyncio.run(images.generate("x"))
+    assert hosts == ["image.pollinations.ai"]
+
+
+class _FakeGemini:
+    def __init__(self, resp=None, exc=None):
+        self.calls = []
+        self.resp, self.exc = resp, exc
+        outer = self
+
+        class Models:
+            async def generate_content(self, model, contents, config=None):
+                outer.calls.append((model, contents, config))
+                if outer.exc:
+                    raise outer.exc
+                return outer.resp
+        self.aio = SimpleNamespace(models=Models())
+
+
+def _gemini_resp(data):
+    part = SimpleNamespace(inline_data=SimpleNamespace(data=data, mime_type="image/jpeg"), text=None)
+    return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(parts=[SimpleNamespace(inline_data=None), part]))])
+
+
+def test_gemini_image_skipped_without_a_model(monkeypatch):
+    from app.ai import gemini
+    s = get_settings()
+    monkeypatch.setattr(s, "image_ladder", "gemini-image")
+    monkeypatch.setattr(s, "gemini_image_model", "")
+    monkeypatch.setattr(gemini, "client", lambda: pytest.fail("must not be called"))
+    assert asyncio.run(images.generate("x", reference=(_jpeg(), "image/jpeg"))) is None
+
+
+def test_gemini_image_edits_the_reference_photo(monkeypatch):
+    from app.ai import gemini
+    s = get_settings()
+    monkeypatch.setattr(s, "image_ladder", "gemini-image")
+    monkeypatch.setattr(s, "gemini_image_model", "nano-banana-test")
+    fake = _FakeGemini(_gemini_resp(_jpeg()))
+    monkeypatch.setattr(gemini, "client", lambda: fake)
+    photo = _jpeg()
+    out = asyncio.run(images.generate("pull the key cap", reference=(photo, "image/jpeg")))
+    assert out and out[:4] == b"\x89PNG"
+    model, contents, config = fake.calls[0]
+    assert model == "nano-banana-test" and list(config.response_modalities) == ["IMAGE"]
+    assert contents[0].inline_data.data == photo and contents[0].inline_data.mime_type == "image/jpeg"
+    assert contents[-1] == "pull the key cap"
+
+
+def test_gemini_image_free_tier_error_cools_for_an_hour_and_ladder_continues(monkeypatch):
+    from app.ai import gemini
+    s = get_settings()
+    monkeypatch.setattr(s, "image_ladder", "gemini-image,pollinations")
+    monkeypatch.setattr(s, "gemini_image_model", "m")
+    monkeypatch.setattr(gemini, "client", lambda: _FakeGemini(exc=RuntimeError("429 RESOURCE_EXHAUSTED free tier")))
+    _http(monkeypatch, lambda r: httpx.Response(200, content=_png()))
+    assert asyncio.run(images.generate("x"))   # pollinations answered
+    assert 3500 < images._cooldown["gemini-image"] - images.time.monotonic() <= 3601
+
+
+def test_budget_rules(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "bedrock_enabled", False)
+    monkeypatch.setattr(s, "pollinations_api_key", "")
+    monkeypatch.setattr(s, "image_ladder", "bedrock,gemini-image,cloudflare,pollinations")
+    monkeypatch.setattr(s, "gemini_image_model", "")
+    monkeypatch.setattr(s, "cf_account_id", "")
+    monkeypatch.setattr(s, "cf_api_token", "")
+    assert images.budget() == 1                      # keyless pollinations only: cover only
+    monkeypatch.setattr(s, "cf_account_id", "a")
+    assert images.budget() == 1                      # token missing: cloudflare unusable
+    monkeypatch.setattr(s, "cf_api_token", "t")
+    assert images.budget() is None                   # cloudflare usable: every step
+    monkeypatch.setattr(s, "cf_api_token", "")
+    monkeypatch.setattr(s, "gemini_image_model", "m")
+    assert images.budget() is None                   # gemini-image usable

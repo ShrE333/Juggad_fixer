@@ -19,7 +19,7 @@ Everything works without paid AI. On the AWS **Free plan** Bedrock answers "Oper
 | Text, photo diagnosis, voice-note transcription (Whisper) | **Groq** (`GROQ_API_KEY`) |
 | Video diagnosis, vision fallback, camera watcher | **Gemini / Gemma** on one free `GEMINI_API_KEY` (Gemma has its own larger quota) |
 | Live video call | **Gemini Live** (same key) |
-| Step illustrations in the PDF | **Pollinations** (keyless; receives only the text prompt, never your photo or personal data). Without an image the PDF shows a numbered panel for that step |
+| Step illustrations in the PDF | **Cloudflare Workers AI** (free account, one picture per step) or **Pollinations** (keyless; receives only the text prompt, never your photo or personal data). Without an image the PDF shows a numbered panel for that step |
 | Repair manuals for grounded guides | **Built-in search** (BM25 over our playbooks + `app/knowledge/corpus/`), no Bedrock Knowledge Base |
 | Storage, follow-ups | AWS free tier: **DynamoDB, S3, EventBridge Scheduler, SQS** |
 | Voice transcription / voice replies | **Transcribe / Polly** if your plan allows them (check `GET /api/diag/ai?secret=...`), else Groq Whisper (STT) and Sarvam (TTS) via the ladders |
@@ -35,7 +35,10 @@ VIDEO_LADDER=gemini-lite,gemini,bedrock
 WATCH_LADDER=gemma,groq-vision,gemini-lite,gemini,bedrock
 STT_LADDER=aws,groq,sarvam
 TTS_LADDER=aws,sarvam
-IMAGE_LADDER=bedrock,pollinations
+IMAGE_LADDER=bedrock,gemini-image,cloudflare,pollinations
+CF_ACCOUNT_ID=<optional: free Cloudflare account id>
+CF_API_TOKEN=<optional: Workers AI token>
+USE_POLLS=true
 GROQ_API_KEY=<your free Groq key>
 GEMINI_API_KEY=<your free Google AI Studio key>
 GROQ_SEARCH_MODEL=
@@ -53,6 +56,14 @@ git add app/knowledge/corpus && git commit -m "Add repair manual corpus"   # the
 iFixit content is CC BY-NC-SA 3.0 (attribution, non-commercial); the PDF cites each source. See `app/knowledge/corpus/README.md`.
 
 **Free-tier limits and how the bot degrades.** Each provider has per-minute and per-day quotas. When one is exhausted the ladder moves on to the next, and that provider/model rests on a cooldown (a minute or more, longer for daily quota) instead of slowing every message. Pollinations also cools down for 60 s after a 429/5xx/timeout. If every provider is rate-limited the user gets a polite "I'm overloaded, try again in a few minutes" message rather than an error, and a guide without images still ships (numbered panels). Expect the slowest part to be Pollinations (the guide has a ~75 s image budget, 2 images at a time).
+
+**Polls, better pictures, new vision model.**
+
+- **Tap-to-choose menus (`USE_POLLS=true`, default).** Menus ("What next?", yes/no, ...) are sent as native WhatsApp polls (WAHA `sendPoll`); a tap arrives as a `poll.vote` webhook event (the bot subscribes to it automatically within a minute of starting) and is handled exactly like typing that option. Set `USE_POLLS=false` for numbered text options; they are also the automatic fallback when `sendPoll` fails.
+- **Cloudflare Workers AI images (free).** Create a free Cloudflare account, open My Profile -> API Tokens -> Create Token -> the "Workers AI" template, and copy the token. The account id is in the dashboard URL (`dash.cloudflare.com/<ACCOUNT_ID>/...`). Set `CF_ACCOUNT_ID` and `CF_API_TOKEN` (model: `CF_IMAGE_MODEL`, default FLUX schnell). Every step then gets its own picture within the free daily allowance (an exhausted allowance rests for an hour). Only the text prompt is sent, never your photo.
+- **Nano Banana (`GEMINI_IMAGE_MODEL`).** Edits the user's real photo into each step, so the pictures show *their* item. The Gemini API has no free tier for image models, so this needs a paid Gemini key; leave it empty on free plans.
+- **`IMAGE_LADDER=bedrock,gemini-image,cloudflare,pollinations`** is the default; unconfigured providers are skipped. With no Cloudflare keys only the cover is illustrated (keyless Pollinations allows one image per ~45 s) and the other steps get numbered panels.
+- **`GROQ_VISION_MODEL=qwen/qwen3.8-27b`** is the new default for photo diagnosis, because Llama 4 Scout was retired.
 
 **Going paid later:** set `BEDROCK_ENABLED=true`, keep (or reorder) the ladders so `bedrock` comes first where you want it, and optionally set `KB_ID`. Nothing else changes.
 

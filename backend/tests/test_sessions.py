@@ -263,7 +263,9 @@ def test_resume_within_window_and_fresh_after(monkeypatch):
         _, c1 = await agent.handle_message(KEY, "jugaad my chair wobbles", name="Asha")
         await agent.handle_message(KEY, "stop")
         r, c2 = await agent.handle_message(KEY, "jugaad")
-        assert r == ["👋 Welcome back, Asha! Let's continue with your *wooden dining chair* - or type *new* for a different problem."]
+        assert len(r) == 1 and r[0].startswith("👋 Welcome back, Asha! Let's continue with your *wooden dining chair*.")
+        assert "We were checking _loose joint_" in r[0] and "Can you send a photo of the joint?" in r[0]  # where we were
+        assert "new*" in r[0]
         assert c2.case_id == c1.case_id and len(c2.history) == len(c1.history)
         await agent.handle_message(KEY, "bye")
         case = await agent.store.get_case(KEY)
@@ -302,9 +304,11 @@ def test_followup_reply_needs_no_wake_word_and_does_not_start_session_when_sent(
         await asyncio.gather(*agent._tasks)
         await agent.handle_message(KEY, "bye")
         await send_followup(agent, case)
-        assert agent.notes and "How did the" in agent.notes[-1][1]
+        assert agent.notes and "Checking in about your" in agent.notes[-2][1]  # the text, then the tap-to-answer menu
+        assert agent.notes[-1][1].question == "How did the repair go?"
         assert not await agent.sessions.is_active(KEY)                       # sending it starts nothing
         assert await agent.accepts(KEY, "1", False) and not await agent.accepts(KEY, "thanks", False)
+        assert await agent.accepts(KEY, "fixed it", False) and await agent.accepts(KEY, "need help", False)  # poll taps
         assert not await agent.accepts(KEY, "1", True)
         r, _ = await agent.handle_message(KEY, "1")
         assert "Wonderful" in r[0] and await agent.sessions.is_active(KEY)

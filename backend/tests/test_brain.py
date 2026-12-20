@@ -4,6 +4,7 @@ import asyncio
 
 from app.agent import brain
 from app.agent.case import Stage
+from app.agent.choices import Choice
 from app.store import MemoryStore
 
 ASK = {
@@ -19,6 +20,14 @@ CONFIDENT = {**ASK, "confidence": 0.9, "next_question": None, "new_observations"
 
 def run(coro):
     return asyncio.run(coro)
+
+
+def menu(replies) -> Choice:
+    return next(r for r in replies if isinstance(r, Choice))
+
+
+def commands(replies) -> list[str]:
+    return [o.command for o in menu(replies).options]
 
 
 def make_agent(monkeypatch, outputs):
@@ -53,7 +62,7 @@ def test_ask_then_verdict_then_guided_steps(monkeypatch):
         r2, c2 = await agent.handle("u@c.us", "here", (b"img2", "image/jpeg"))
         assert c2.stage == Stage.VERDICT
         assert "🟡" in r2[0] and "Risk" in r2[0]  # safety-critical -> careful DIY
-        assert "1️⃣ Step-by-step" in r2[0] and "3️⃣ New problem" in r2[0]
+        assert "1️⃣" not in r2[0] and commands(r2) == ["start", "video", "new"]  # the menu is a trailing Choice
 
         r3, c3 = await agent.handle("u@c.us", "start")
         assert c3.stage == Stage.GUIDING and r3[1].startswith("*Step 1/")

@@ -26,7 +26,7 @@ def test_bot_endpoint_reports_unreachable_when_waha_is_down(monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "UNREACHABLE"
-    assert body["wa_link"] == "https://wa.me/919812345678?text=Hi"
+    assert body["wa_link"] == "https://wa.me/919812345678?text=jugaad"
 
 
 def test_sync_survives_waha_down(monkeypatch):

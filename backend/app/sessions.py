@@ -10,10 +10,13 @@ Redis keys:
   jf:seen:{message id}      webhook de-dup (SET NX EX 86400)
   jf:flood:{chat}:{minute}  per-minute message counter (INCR + EXPIRE)
   jf:l10n:{lang}:{sha1}     cached translation (30 days)
+  jf:poll:{poll id}         poll we sent -> {chat, options} (7 days; see channels.waha)
+  jf:vote:{poll}:{voter}:{label hash}  poll vote de-dup
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 
@@ -215,6 +218,23 @@ class Sessions:
             await self._do("set", key, value, ex=ttl_s)
         except Exception:
             log.warning("cache write failed")
+
+    async def put_json(self, key: str, value, ttl_s: int = L10N_TTL_S) -> None:
+        try:
+            await self._do("set", key, json.dumps(value), ex=ttl_s)
+        except Exception:
+            log.warning("state write failed")
+
+    async def get_json(self, key: str):
+        raw = await self.cache_get(key)
+        try:
+            return json.loads(raw) if raw else None
+        except ValueError:
+            return None
+
+    async def once(self, key: str, ttl_s: int = SEEN_TTL_S) -> bool:
+        """True the first time `key` is seen (SET NX), False afterwards."""
+        return bool(await self._do("set", key, "1", nx=True, ex=ttl_s))
 
     # ------------------------------------------------------------ diagnostics
     async def diag(self) -> dict:

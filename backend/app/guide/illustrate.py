@@ -1,4 +1,4 @@
-"""AI illustrations (Bedrock Nova Canvas or free Pollinations via app.ai.images): cover + one per step, concurrent, best-effort (missing image = fine)."""
+"""AI illustrations (Nano Banana / Nova Canvas / Cloudflare FLUX / Pollinations via app.ai.images): cover + one per step, concurrent, best-effort (missing image = fine)."""
 
 from __future__ import annotations
 
@@ -19,8 +19,9 @@ async def illustrate(plan: Plan, item: str, fault: str, photo: tuple[bytes, str]
                      budget: float = 75.0) -> tuple[bytes | None, list[bytes | None]]:
     """Return (cover, per-step images); every slot is None if it failed or the budget ran out."""
     sem = asyncio.Semaphore(2)  # Pollinations is slower and rate-limited
-    prompts = [STYLE + f"The {item} showing this problem: {fault}. Whole item visible."] + [
-        STYLE + (s.image_prompt or f"{item}, {s.title}") for s in plan.steps]
+    look = f"{plan.appearance} " if plan.appearance else ""
+    prompts = [STYLE + f"{look}The {item} showing this problem clearly visible: {fault}. Whole item visible."] + [
+        STYLE + (s.image_prompt or f"{look}{item}, {s.title}") for s in plan.steps]
     cap = images.budget()  # keyless free tier: just the cover; steps get numbered panels in the PDF
     if cap is not None:
         prompts = prompts[:cap] + [""] * (len(prompts) - cap)

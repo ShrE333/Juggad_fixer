@@ -63,6 +63,10 @@ class Case(BaseModel):
     kb_fault: str | None = None
 
     verdict: dict | None = None
+    verdict_signature: str = ""      # tier|kb_fault|normalised fault: the card is re-sent only when this changes
+    tried_fixes: list[str] = Field(default_factory=list)  # hypotheses the user already tried / ruled out
+    fix_rounds: int = 0              # how many times "still not working" came back
+    last_choice: dict | None = None  # the last menu offered (serialised Choice): a typed "2" means ITS option 2
     steps: list[str] = Field(default_factory=list)
     step_idx: int = 0
 
@@ -72,6 +76,7 @@ class Case(BaseModel):
     # Illustrated PDF repair guide: "" -> "building" -> "sent" | "failed"
     guide_status: str = ""
     guide_key: str | None = None     # store media key of the last PDF
+    guide_signature: str = ""        # verdict_signature the PDF was built for: never rebuilt for the same one
 
     active: bool = False             # conversation in progress (resets after active_timeout_minutes)
     last_active_at: float = 0.0
@@ -102,6 +107,8 @@ class Case(BaseModel):
             "Hypotheses: "
             + (", ".join(f"{h.fault_key} ({h.probability:.0%})" for h in self.hypotheses) or "-"),
         ]
+        if self.tried_fixes:
+            lines.append(f"Already tried / ruled out (do NOT suggest these again): {'; '.join(self.tried_fixes)}")
         if self.verdict:
             lines.append(f"Verdict: {self.verdict['tier']} - {self.verdict['fault_label']}")
         if self.steps:

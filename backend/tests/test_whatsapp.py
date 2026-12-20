@@ -224,3 +224,19 @@ def test_image_goes_to_agent(monkeypatch):
                "media": {"url": "http://x/api/files/i", "mimetype": "image/jpeg"}}
     _run_handler(monkeypatch, payload, agent)
     assert agent.got == [("wa:default:9198@c.us", "broken", (b"bytes", "image/jpeg"))]
+
+
+def test_handler_sends_a_choice_reply_as_a_poll(monkeypatch):
+    from app import runtime
+    from app.agent.choices import Choice, Option
+    from app.sessions import Sessions
+
+    class ChoiceAgent(FakeAgent):
+        async def handle_message(self, key, text, image=None, video=None, **kw):
+            return ["ok", Choice("Next?", [Option("Yes", "yes"), Option("No", "no")])], self.case
+
+    agent = ChoiceAgent()
+    agent.sessions = Sessions()
+    monkeypatch.setattr(get_settings(), "use_polls", True)
+    calls = _run_handler(monkeypatch, {"id": "c1", "from": "9198@c.us", "body": "jugaad", "type": "chat"}, agent)
+    assert [c[1] for c in calls if c[1] in ("/api/sendText", "/api/sendPoll")] == ["/api/sendText", "/api/sendPoll"]

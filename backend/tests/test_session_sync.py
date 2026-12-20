@@ -63,7 +63,7 @@ def test_same_url_with_old_events_is_updated(monkeypatch):
     sessions = {"default": {"name": "default", "status": "WORKING", "config": {"webhooks": [old]}}}
     _use(monkeypatch, sessions, [])
     assert asyncio.run(w.sync_sessions())["webhook_added"] is True
-    assert sessions["default"]["config"]["webhooks"][0]["events"] == ["message", "session.status"]
+    assert sessions["default"]["config"]["webhooks"][0]["events"] == list(w.WEBHOOK_EVENTS)
 
 
 def test_missing_session_is_not_an_error(monkeypatch):

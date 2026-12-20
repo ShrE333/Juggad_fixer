@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 from app import diagnostics
+from app.agent import choices
 from app.ai import llm, voice
 from app.channels import site, waha
 from app.config import get_settings
@@ -154,7 +155,9 @@ async def dev_chat(m: DevMessage) -> dict:
 
     image = (base64.b64decode(m.image_b64), m.image_mime) if m.image_b64 else None
     replies, case = await agent.handle_message(m.chat_id, m.text, image)
-    return {"replies": replies, "case": case.model_dump(mode="json", exclude={"history"})}
+    return {"replies": [r if isinstance(r, str) else r.as_text() for r in replies],
+            "choices": [choices.to_dict(c) for c in replies if not isinstance(c, str)],
+            "case": case.model_dump(mode="json", exclude={"history"})}
 
 
 @app.get("/dev/guide")
