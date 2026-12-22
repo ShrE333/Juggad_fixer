@@ -119,7 +119,7 @@ On a home-fix verdict (🟢 / 🟡), the bot builds a PDF in the background (~30
 ### 8. Cedar policies, Strands Agents, LocalStack
 - **Cedar:** the safety rules are mirrored as Cedar policies (`backend/app/policies/repair_safety.cedar`). They can only veto (never make a repair riskier), with a plain-English reason and an escalation (stop / expert / warranty). `GET /api/policies` lists them; `POLICY_ENABLED` toggles.
 - **Strands:** `STRANDS_ENABLED=true` lets an AWS Strands agent (Groq, tools: read case, search manuals, choose action) pick the action for free-text turns. The deterministic graph executes it; triage + Cedar still decide safety; any failure falls back to the built-in graph. Settings: `STRANDS_LADDER`, `STRANDS_MAX_TOOL_CALLS`, `STRANDS_TIMEOUT_S`. Default is off.
-- **LocalStack (optional, dev only):** `docker compose -f docker-compose.localstack.yml up --build`; `pytest -m localstack` runs the store integration tests (skipped when unreachable). See README.
+- **LocalStack (optional, dev only):** `docker compose -f docker-compose.localstack.yml up --build`; `pytest -m localstack` runs the store integration tests (skipped when unreachable). See README → Quick start.
 
 ## Deploy checklist
 
@@ -127,9 +127,9 @@ On a home-fix verdict (🟢 / 🟡), the bot builds a PDF in the background (~30
    - [ ] Bedrock → Model access: enable **Nova Pro** and **Nova Lite** in **ap-south-1**, and **Nova Canvas** in **us-east-1**.
    - [ ] S3 bucket → set `S3_BUCKET`.
    - [ ] DynamoDB table (`pk` String, TTL `ttl`) → set `DYNAMODB_TABLE`.
-   - [ ] Attach the IAM policy in `README.md` → *Setup → AWS* to the EC2 instance role (now includes `bedrock:Retrieve` on the KB).
+   - [ ] Attach the IAM policy in `docs/deployment.md` → *3. AWS* to the EC2 instance role (now includes `bedrock:Retrieve` on the KB).
    - [ ] Knowledge Base: run `python backend/scripts/ingest_kb.py --playbooks --ifixit` (creds + `S3_BUCKET`), create the KB in the Bedrock console (S3 prefix `kb/`, Titan Text Embeddings V2, S3 Vectors), run the script again with `--sync --kb-id ... --data-source-id ...`, then set `KB_ID` (and `KB_REGION` if the KB is in another region).
-   - [ ] Follow-ups: create the SQS queue `jugaad-followups` and the EventBridge Scheduler role, add the scheduler/SQS permissions to the EC2 instance role (README → *EventBridge Scheduler + SQS setup*), then set `FOLLOWUP_QUEUE_URL`, `FOLLOWUP_QUEUE_ARN`, `FOLLOWUP_SCHEDULER_ROLE_ARN`. Skip it to use the in-app scheduler.
+   - [ ] Follow-ups: create the SQS queue `jugaad-followups` and the EventBridge Scheduler role, add the scheduler/SQS permissions to the EC2 instance role (`docs/deployment.md` → *6. Follow-ups*), then set `FOLLOWUP_QUEUE_URL`, `FOLLOWUP_QUEUE_ARN`, `FOLLOWUP_SCHEDULER_ROLE_ARN`. Skip it to use the in-app scheduler.
 2. **WAHA**
    - [ ] Create a session in the dashboard and scan it with the bot's phone.
    - [ ] Set `WAHA_SESSION` to that session's name.
